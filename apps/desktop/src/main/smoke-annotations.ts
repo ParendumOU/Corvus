@@ -100,7 +100,7 @@ export function serveAnnotationsSmokeRoute(req: http.IncomingMessage, res: http.
 }
 
 /** Where the yellow swatch's pixels are on the page (CSS px), or null when there are none. */
-async function yellowBox(wc: WebContents): Promise<{ top: number; bottom: number; count: number } | null> {
+export async function yellowBox(wc: WebContents): Promise<{ top: number; bottom: number; count: number } | null> {
   const image = await wc.capturePage();
   const { width, height } = image.getSize();
   const scale = width / Math.max(1, (await wc.executeJavaScript("innerWidth")) as number);
@@ -123,7 +123,7 @@ async function yellowBox(wc: WebContents): Promise<{ top: number; bottom: number
 }
 
 /** Selects the page's quote with the mouse, as a person does (press, drag, release). */
-async function dragSelect(wc: WebContents): Promise<{ top: number }> {
+export async function dragSelect(wc: WebContents): Promise<{ top: number }> {
   const rect = (await wc.executeJavaScript(
     "(() => { const r = document.getElementById('quote').firstChild; const range = document.createRange(); range.selectNodeContents(r); const b = range.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, mid: b.top + b.height / 2 }; })()",
   )) as { left: number; right: number; top: number; mid: number };

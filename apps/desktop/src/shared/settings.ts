@@ -1,5 +1,6 @@
 import { ACCESS_LEVELS, type AccessLevel, type AIProviderKind, type LocalModelApi, type RetrieverKind } from "@corvus/shared";
 import { cleanPasswords } from "./archives";
+import { WEB_DARK_MODES, type WebDarkMode } from "./web-dark";
 
 export type { AccessLevel } from "@corvus/shared";
 
@@ -28,6 +29,8 @@ export type UpdateChannel = "stable" | "beta";
 export interface Settings {
   appearance: {
     theme: ThemeSource;
+    /** Dark mode for web pages: never, while Corvus is dark, or always (each site can differ). */
+    webDarkMode: WebDarkMode;
     showBookmarksBar: boolean;
     /** "horizontal" = classic top tab strip, "vertical" = left sidebar. */
     tabLayout: TabLayout;
@@ -293,7 +296,7 @@ export function defaultSettings(env: Record<string, string | undefined> = {}): S
   const retriever: RetrieverKind =
     env.CORVUS_RETRIEVER === "brave" || env.CORVUS_RETRIEVER === "duckduckgo" ? env.CORVUS_RETRIEVER : "searxng";
   return {
-    appearance: { theme: "system", showBookmarksBar: true, tabLayout: "horizontal", sidebarWidth: 240, assistWidth: 380, sidebarCollapsed: false, language: "system", showHomeButton: true, homePage: "corvus", homeUrl: "" },
+    appearance: { theme: "system", webDarkMode: "off", showBookmarksBar: true, tabLayout: "horizontal", sidebarWidth: 240, assistWidth: 380, sidebarCollapsed: false, language: "system", showHomeButton: true, homePage: "corvus", homeUrl: "" },
     ai: {
       provider,
       model: env.CORVUS_AI_MODEL || DEFAULT_MODEL,
@@ -387,6 +390,7 @@ export function mergeSettings(base: Settings, patch: unknown): Settings {
   merged.scheduledAgents.maxTokens = Math.max(2000, Math.min(500000, Math.round(merged.scheduledAgents.maxTokens)));
   if (!["horizontal", "vertical"].includes(merged.appearance.tabLayout)) merged.appearance.tabLayout = base.appearance.tabLayout;
   if (!["system", "light", "dark"].includes(merged.appearance.theme)) merged.appearance.theme = base.appearance.theme;
+  if (!WEB_DARK_MODES.includes(merged.appearance.webDarkMode)) merged.appearance.webDarkMode = base.appearance.webDarkMode;
   if (!["system", "en", "es"].includes(merged.appearance.language)) merged.appearance.language = base.appearance.language;
   merged.downloads.maxParallel = Math.max(1, Math.min(10, Math.round(merged.downloads.maxParallel) || 3));
   merged.downloads.segments = Math.max(1, Math.min(8, Math.round(merged.downloads.segments) || 4));

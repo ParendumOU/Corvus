@@ -145,6 +145,8 @@ function fakeProvider(url: string): AgentModelProvider {
       else if (issued === 3) ev = emit("extract", {});
       else ev = emit("page_snapshot", {});
       await sleep(30);
+      // Enough steps to look at: from here it goes on only until Stop, not into the step limit.
+      if (issued >= 8 && !req.signal.aborted) await new Promise<void>((done) => req.signal.addEventListener("abort", () => done(), { once: true }));
       yield ev;
       yield { type: "usage", inputTokens: 180 + issued * 40, outputTokens: 24, model: "claude-haiku-5-5" };
       yield { type: "end", stopReason: "tool_use" };
@@ -689,7 +691,7 @@ async function mcpFullChecks(ctx: AppContext, baseUrl: string, check: Helpers["c
     const allowed = await allowing;
     check(
       "MCP upload_file shows the files and the site and waits for the person: declined stops it, allowed uploads",
-      declined.isError && declined.text.includes("did not allow") && allowed.text === "uploaded 1 file(s)" && (review?.detail ?? "").includes(file),
+      declined.isError && declined.text.includes("did not allow") && allowed.text === "uploaded 1 file(s)" && review?.files?.length === 1 && review.files[0]!.path === file && review.files[0]!.bytes === fs.statSync(file).size,
       { declined: declined.text.slice(-160), allowed: allowed.text, review },
     );
     const printed = await session.tool("pdf", { tabId });

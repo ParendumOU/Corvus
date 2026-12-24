@@ -26,12 +26,16 @@ import { runSplitSmoke } from "./smoke-split";
 import { runTabCloseSmoke } from "./smoke-tab-close";
 import { runTraySmoke } from "./smoke-tray";
 import { runUserActionSmoke } from "./smoke-user-action";
+import { runUserActionModalSmoke } from "./smoke-user-action-modal";
+import { runUploadDialogSmoke } from "./smoke-upload-dialog";
 import { runUxSmoke, serveUxSmokeRoute } from "./smoke-ux";
 import { runViewSourceSmoke } from "./smoke-view-source";
 import { runProfileLockSmoke } from "./smoke-profile-lock";
 import { runSignInSmoke, serveSignInSmokeRoute } from "./smoke-signin";
 import { runNewTabSmoke } from "./smoke-newtab";
 import { runChromeUiSmoke } from "./smoke-chrome-ui";
+import { runCrowdedTabsSmoke } from "./smoke-crowded-tabs";
+import { runOmniboxTypingSmoke } from "./smoke-omnibox-typing";
 import { runTabSelectSmoke } from "./smoke-tab-select";
 import { runTabWindowsSmoke } from "./smoke-tab-windows";
 import { runBookmarksBarSmoke } from "./smoke-bookmarks-bar";
@@ -80,6 +84,7 @@ import { runSettingsLayoutSmoke } from "./smoke-settings";
 import { SMOKE_STEP_SECONDS, smokeShard, stepDeadlineMs } from "./smoke-shard";
 import { waitForInternalPage, waitForPage } from "./smoke-wait";
 import { runWebscopeSmoke } from "./smoke-webscope";
+import { runWebDarkSmoke } from "./smoke-web-dark";
 
 const PAGE = `<!doctype html><html><head><title>Smoke</title></head><body>
 <nav>Navigation that should not appear in text</nav>
@@ -260,9 +265,20 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
       await runViewSourceSmoke(ctx, { win, check, capture });
       return;
     }
+    // CORVUS_SMOKE_ONLY=webdark: only the checks of dark mode for web pages (with CORVUS_WEBDARK_SHOTS=1, screenshots; with CORVUS_WEBDARK_SITES=1, of real sites too).
+    if (process.env.CORVUS_SMOKE_ONLY === "webdark") {
+      await runWebDarkSmoke(ctx, { win, check });
+      return;
+    }
     // CORVUS_SMOKE_ONLY=useraction: only the checks of an AI agent asking the person to do something in a tab.
     if (process.env.CORVUS_SMOKE_ONLY === "useraction") {
       await runUserActionSmoke(ctx, { win, check, capture });
+      await runUserActionModalSmoke(ctx, { win, check, capture, screenshots: true });
+      return;
+    }
+    // CORVUS_SMOKE_ONLY=uploaddialog: only the checks of the dialog that asks before an AI agent uploads files, with screenshots.
+    if (process.env.CORVUS_SMOKE_ONLY === "uploaddialog") {
+      await runUploadDialogSmoke(ctx, { win, check, capture, screenshots: true });
       return;
     }
     // CORVUS_SMOKE_ONLY=passwords: only the save-password prompt checks.
@@ -366,6 +382,16 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
       await runChromeUiSmoke(ctx, { url, win, check, capture });
       return;
     }
+    // CORVUS_SMOKE_ONLY=crowdedtabs, crowdedkinds: only the checks of a strip full of tabs (every count and width; every kind of tab, theme and layout), with screenshots.
+    if (process.env.CORVUS_SMOKE_ONLY === "crowdedtabs" || process.env.CORVUS_SMOKE_ONLY === "crowdedkinds") {
+      await runCrowdedTabsSmoke(ctx, { url, win, check, capture, part: process.env.CORVUS_SMOKE_ONLY === "crowdedtabs" ? "counts" : "kinds", screenshots: true });
+      return;
+    }
+    // CORVUS_SMOKE_ONLY=omnibox: only the checks of typing fast in the address bar while a new tab opens.
+    if (process.env.CORVUS_SMOKE_ONLY === "omnibox") {
+      await runOmniboxTypingSmoke(ctx, { url, win, check, capture });
+      return;
+    }
     // CORVUS_SMOKE_ONLY=ux: only the keyboard focus, theme and page base checks.
     if (process.env.CORVUS_SMOKE_ONLY === "ux") {
       await runUxSmoke(ctx, { url, win, check, capture });
@@ -462,9 +488,12 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
       ["downloads", () => runDownloadsSmoke(ctx, { win, check, capture })],
       ["split", () => runSplitSmoke(ctx, { url, win, check, capture })],
       ["ux", () => runUxSmoke(ctx, { url, win, check, capture })],
+      ["omnibox", () => runOmniboxTypingSmoke(ctx, { url, win, check, capture })],
       ["signIn", () => runSignInSmoke(ctx, { url, win, check })],
       ["newTab", () => runNewTabSmoke(ctx, { url, win, check, capture })],
       ["chromeUi", () => runChromeUiSmoke(ctx, { url, win, check, capture })],
+      ["crowdedTabs", () => runCrowdedTabsSmoke(ctx, { url, win, check, capture, part: "counts", screenshots: false })],
+      ["crowdedKinds", () => runCrowdedTabsSmoke(ctx, { url, win, check, capture, part: "kinds", screenshots: false })],
       ["tabSelect", () => runTabSelectSmoke(ctx, { url, win, check, capture })],
       ["tabWindows", () => runTabWindowsSmoke(ctx, { url, win, check, capture })],
       ["bookmarksBar", () => runBookmarksBarSmoke(ctx, { url, win, check, capture })],
@@ -474,7 +503,9 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
       ["externalApps", () => runExternalAppsSmoke(ctx, { win, check, capture }, false)],
       ["tabClose", () => runTabCloseSmoke(ctx, { win, check, capture })],
       ["viewSource", () => runViewSourceSmoke(ctx, { win, check, capture })],
+      ["webDark", () => runWebDarkSmoke(ctx, { win, check })],
       ["userAction", () => runUserActionSmoke(ctx, { win, check, capture })],
+      ["userActionModal", () => runUserActionModalSmoke(ctx, { win, check, capture, screenshots: false })],
       ["mcpService", async () => {
         ctx.settings.update({ mcp: { enabled: true } });
         await ctx.mcp.apply();
@@ -486,6 +517,7 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
       ["assist", () => runAssistSmoke(ctx, { win, check, capture })],
       ["dictation", () => runDictationSmoke(ctx, { url, win, check, capture })],
       ["dialogs", () => runDialogsSmoke(ctx, { url, win, check, capture })],
+      ["uploadDialog", () => runUploadDialogSmoke(ctx, { win, check, capture, screenshots: false })],
       ["library", () => runLibrarySmoke(ctx, { win, check, capture })],
       ["features", () => runFeaturesSmoke(ctx, { win, check, capture })],
       ["localModels", () => runLocalModelsSmoke(ctx, { win, check, capture })],

@@ -705,13 +705,13 @@ async function dropdownPlaceSmoke(
     for (const type of ["mouseDown", "mouseUp"] as const) target.sendInputEvent({ type, x: p.x, y: p.y, button: "left", clickCount: 1 });
   };
 
-  // Another tab, picked with a real click on the tab strip (the page had the keyboard). First in the
-  // strip, so it is on screen however many tabs the window has.
-  const other = win.createTab(page("home"), { activate: false, index: 0 });
+  // Another tab, picked with a real click on the tab strip (the page had the keyboard), scrolled to
+  // first: the strip holds more tabs than fit.
+  const other = win.createTab(page("home"), { activate: false });
   await loaded(other);
   await clickField(wc, "#u");
   const openBefore = Boolean(dropdown.state());
-  const strip = await chromeJs<{ x: number; y: number }>(win, `(() => { const r = document.querySelector('[data-tab-id="${other.id}"]')?.getBoundingClientRect(); return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null; })()`);
+  const strip = await chromeJs<{ x: number; y: number }>(win, `(() => { const el = document.querySelector('[data-tab-id="${other.id}"]'); el?.scrollIntoView({ inline: "center" }); const r = el?.getBoundingClientRect(); return r ? { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } : null; })()`);
   if (strip) press(win.chrome.webContents, strip);
   const switched = await until(() => win.activeTab()?.id === other.id, 3000);
   const closedBySwitch = await until(() => !dropdown.state(), 2000);

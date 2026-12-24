@@ -8,6 +8,7 @@ import type { TrustScope, TrustedType } from "./download-trust";
 import type { QueueAction, QueueView } from "./download-queue";
 import type { GrabbedPackage } from "./link-grabber";
 import type { PermissionDecision, PermissionKind, SitePermissionEntry } from "./permissions";
+import type { SiteDarkChoice } from "./web-dark";
 import type { PhoneShare } from "./phone-share";
 import type { SettingsView } from "./settings";
 
@@ -115,6 +116,8 @@ export interface SiteInfo {
   certError?: string;
   /** ...and the person (or an agent in full auto) chose to go on anyway, for this session. */
   certAccepted?: boolean;
+  /** Dark mode for the site's pages: the person's choice for it, and what Settings gives without one. */
+  dark?: { choice: SiteDarkChoice | null; general: boolean };
 }
 
 export type BrowserChromeCommand = { type: "find-focus" } | { type: "open-downloads" } | { type: "open-share"; share: PhoneShare };
@@ -124,6 +127,7 @@ export interface BrowserChromeRpc {
   "site.info"(): SiteInfo | null;
   "site.setPermission"(kind: PermissionKind, decision: PermissionDecision | null): SiteInfo | null;
   "site.resetPermissions"(): SiteInfo | null;
+  "site.setDark"(choice: SiteDarkChoice | null): SiteInfo | null;
   /** "Turn on warnings again" for a site whose invalid certificate was accepted this session. */
   "site.restoreCertWarnings"(): void;
   "find.query"(text: string): void;

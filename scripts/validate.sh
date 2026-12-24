@@ -60,7 +60,7 @@ fi
 if [ "$(cat "$logs/test.rc")" != "0" ]; then
   ok=0
   echo "[validate] unit tests FAILED:"
-  grep -E "FAIL|×|AssertionError|Error:|ERR_PNPM" "$logs/test.log" | head -60
+  sed 's/\x1b\[[0-9;]*m//g' "$logs/test.log" | grep -E "FAIL|×|AssertionError|Error:|ERR_PNPM" | head -60
 fi
 # vitest colours its summary, so strip the colour codes before looking for it.
 sed 's/\x1b\[[0-9;]*m//g' "$logs/test.log" | grep -E "Tests +[0-9]" | sed 's/^ */[validate] /'

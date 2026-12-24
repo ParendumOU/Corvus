@@ -14,6 +14,7 @@ import { AnnotationService } from "./annotation-service";
 import { AssistService } from "./assist-service";
 import { TranslateService } from "./translate-service";
 import { TabSleeper } from "./tab-sleeper";
+import { WebDarkService } from "./web-dark-service";
 import { BackgroundRender } from "./background-render";
 import { AutofillService } from "./autofill-service";
 import type { AppContext } from "./context";
@@ -235,6 +236,8 @@ async function main(): Promise<void> {
   ctx.assist = new AssistService(ctx);
   ctx.translate = new TranslateService(ctx);
   ctx.tabSleeper = new TabSleeper(ctx);
+  ctx.webDark = new WebDarkService(ctx);
+  ctx.webDark.start();
   ctx.backgroundRender = new BackgroundRender(ctx);
   ctx.reader = new ReaderService(ctx);
   ctx.controller = new Controller(ctx);

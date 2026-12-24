@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent } from "react";
 import type { TabGroup } from "@corvus/shared";
 import { GROUP_DRAG_MIME as GROUP_MIME, TAB_DRAG_MIME as TAB_MIME } from "../../shared/drag-preview";
 import { GROUP_COLOR_HEX, type TabView, type WindowState } from "../../shared/ipc";
@@ -78,6 +78,24 @@ function groupColor(group: TabGroup | undefined, dark: boolean): string | undefi
   return group ? GROUP_COLOR_HEX[group.color][dark ? "dark" : "light"] : undefined;
 }
 
+/** Room kept around the active tab when the strip scrolls to it, so the fade at the edges (chrome.css) stays off it. */
+const TAB_MARGIN = 16;
+
+/** Scrolls a strip whose tabs no longer fit as little as it takes to show all of its active tab. */
+function showActiveTab(list: HTMLElement): void {
+  const tab = list.querySelector(".tab.active")?.getBoundingClientRect();
+  if (!tab) return;
+  const view = list.getBoundingClientRect();
+  if (tab.left - TAB_MARGIN < view.left) list.scrollLeft += tab.left - TAB_MARGIN - view.left;
+  else if (tab.right + TAB_MARGIN > view.right) list.scrollLeft += tab.right + TAB_MARGIN - view.right;
+}
+
+/** Marks the edges of the strip that have more tabs behind them, for their fade. */
+function markMoreTabs(list: HTMLElement): void {
+  list.classList.toggle("more-left", list.scrollLeft > 1);
+  list.classList.toggle("more-right", list.scrollLeft + list.clientWidth < list.scrollWidth - 1);
+}
+
 export function TabStrip(props: {
   state: WindowState;
   orientation?: "horizontal" | "vertical";
@@ -110,11 +128,48 @@ function HorizontalTabStrip({
     if (state.tabs.length > tabCount.current) setFrozenWidth(null);
     tabCount.current = state.tabs.length;
   }, [state.tabs.length]);
+  // The closed tab was under the pointer: with its element gone, Chromium may send no mouseout when
+  // the pointer then leaves the strip, only the mouseover of what it reaches.
+  const strip = useRef<HTMLDivElement>(null);
+  const frozen = frozenWidth !== null;
+  useEffect(() => {
+    if (!frozen) return;
+    const onOver = (e: globalThis.MouseEvent): void => {
+      if (!strip.current?.contains(e.target as Node)) setFrozenWidth(null);
+    };
+    document.addEventListener("mouseover", onOver);
+    return () => document.removeEventListener("mouseover", onOver);
+  }, [frozen]);
   const onMouseClose = (tabElement: HTMLElement): void => {
     const width = tabElement.getBoundingClientRect().width;
     if (width > 0) setFrozenWidth((current) => current ?? width);
   };
   const mac = state.platform === "darwin";
+
+  // The active tab comes into view when it changes, when tabs open, close or move, and when the strip
+  // is resized; anything else (a title, an icon, sound) leaves the strip where the person scrolled it.
+  // Nor does it move under a pointer that is closing tabs: it catches up once the pointer leaves.
+  const list = useRef<HTMLDivElement>(null);
+  const shownActive = useRef<string | null>(null);
+  const layout = JSON.stringify([state.tabs.map((t) => [t.id, t.pinned, t.groupId]), state.groups.map((g) => [g.id, g.title, g.collapsed])]);
+  useLayoutEffect(() => {
+    const switched = shownActive.current !== state.activeTabId;
+    shownActive.current = state.activeTabId;
+    if (list.current && (switched || !frozen)) showActiveTab(list.current);
+  }, [state.activeTabId, layout, frozen]);
+  useLayoutEffect(() => {
+    if (list.current) markMoreTabs(list.current);
+  });
+  useEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      showActiveTab(element);
+      markMoreTabs(element);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const sideOf = (e: DragEvent<HTMLElement>): "before" | "after" => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -222,9 +277,14 @@ function HorizontalTabStrip({
 
   return (
     <div
-      className={`tab-strip ${mac ? "mac" : "wco"} ${frozenWidth !== null ? "frozen" : ""}`}
+      ref={strip}
+      className={`tab-strip ${mac ? "mac" : "wco"} ${frozen ? "frozen" : ""}`}
       style={frozenWidth !== null ? ({ "--frozen-tab-width": `${frozenWidth}px` } as CSSProperties) : undefined}
       onMouseLeave={() => setFrozenWidth(null)}
+      onWheel={(e) => {
+        // A wheel turns on one axis, a touchpad on both: the longer one counts. Ctrl+wheel is zoom.
+        if (list.current && !e.ctrlKey) list.current.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(TAB_MIME) || e.dataTransfer.types.includes(GROUP_MIME)) e.preventDefault();
       }}
@@ -236,12 +296,12 @@ function HorizontalTabStrip({
         if (e.target === e.currentTarget) void api.call("tabs.create");
       }}
     >
-      <div className="tabs" role="tablist">
+      <div ref={list} className="tabs" role="tablist" onScroll={(e) => markMoreTabs(e.currentTarget)}>
         {items}
-        <button className="icon-btn new-tab-btn" title={tx("New tab (Ctrl+T)")} onClick={() => void api.call("tabs.create")}>
-          <IconPlus size={16} />
-        </button>
       </div>
+      <button className="icon-btn new-tab-btn" title={tx("New tab (Ctrl+T)")} onClick={() => void api.call("tabs.create")}>
+        <IconPlus size={16} />
+      </button>
       <div className="strip-drag" />
       {onOrganize && state.tabs.length > 1 && (
         <button className="icon-btn organize-btn" title={tx("Organize tabs (Ctrl+Shift+O)")} onClick={onOrganize}>
@@ -323,7 +383,7 @@ function Tab({
       {tab.agentControlled && <span className="ai-badge">{tx("AI")}</span>}
       {!tab.pinned && (
         <button className="tab-close" title={tx("Close tab")} onMouseDown={(e) => e.stopPropagation()} onClick={close}>
-          <IconClose size={24} />
+          <IconClose size={20} />
         </button>
       )}
     </div>
@@ -350,6 +410,12 @@ function VerticalTabStrip({
   const tabById = new Map(state.tabs.map((t) => [t.id, t]));
   const needYou = groupsNeedingYou(state.tabs, state.groups);
 
+  // Only when the active tab or the sidebar's shape changes: the person scrolls this list themselves.
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    list.current?.querySelector(".v-tab.active")?.scrollIntoView({ block: "nearest" });
+  }, [state.activeTabId, collapsed]);
+
   const sideOf = (e: DragEvent<HTMLElement>): "before" | "after" => {
     const rect = e.currentTarget.getBoundingClientRect();
     return e.clientY < rect.top + rect.height / 2 ? "before" : "after";
@@ -373,6 +439,7 @@ function VerticalTabStrip({
 
   return (
     <div
+      ref={list}
       className={`v-tabs ${collapsed ? "collapsed" : ""}`}
       role="tablist"
       onDragOver={(e) => {
@@ -510,7 +577,7 @@ function VTab({
       {tab.agentControlled && <span className="ai-badge">{tx("AI")}</span>}
       {!tab.pinned && (
         <button className="tab-close" title={tx("Close tab")} onMouseDown={(e) => e.stopPropagation()} onClick={close}>
-          <IconClose size={24} />
+          <IconClose size={20} />
         </button>
       )}
     </div>

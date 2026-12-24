@@ -5,7 +5,7 @@ import { DialogService } from "../src/main/dialogs";
 import { UserActionService } from "../src/main/user-actions";
 import type { BrowserWindowCtl } from "../src/main/window";
 
-type FakeWindow = BrowserWindowCtl & { pushes: number; focused: boolean; flashes: boolean[]; win: EventEmitter };
+type FakeWindow = BrowserWindowCtl & { active: string | undefined; idle: boolean; pushes: number; focused: boolean; flashes: boolean[]; win: EventEmitter };
 
 function fakeWindow(focused = true): FakeWindow {
   const win = Object.assign(new EventEmitter(), {
@@ -17,6 +17,12 @@ function fakeWindow(focused = true): FakeWindow {
     flashFrame: (flag: boolean) => w.flashes.push(flag),
   });
   const w = {
+    active: undefined as string | undefined,
+    activeTab: () => (w.active ? { id: w.active } : undefined),
+    idle: true,
+    keyboardIdle: () => w.idle,
+    focusContent: vi.fn(),
+    askForAttention: vi.fn(),
     pushes: 0,
     focused,
     flashes: [] as boolean[],
@@ -197,6 +203,106 @@ describe("request_user_action", () => {
     expect(second.ctx.attention.show).not.toHaveBeenCalled();
     second.service.forgetTab("t1");
     await done;
+  });
+
+  it("keeps a one-line request in the bar over its own tab, with what cannot be seen in it called out", async () => {
+    const home = fakeWindow();
+    home.active = "t1";
+    const { ctx, service } = setup({ t1: home }, home);
+    const asked = service.ask("t1", { ...prompt, client: "agent\u200b", message: " Press \u202eyap\u202c \n", actions: ["Pay\u200b"] }, 60_000);
+    expect(ctx.dialogs.current(home)).toBeNull();
+    const [bar] = ctx.dialogs.bars(home);
+    expect(bar).toMatchObject({ detail: "Press [U+202E]yap[U+202C]", buttons: ["Cancel", "Pay[U+200B]"] });
+    expect(bar!.message).toContain("agent[U+200B]");
+    ctx.dialogs.answer(home, bar!.id, { button: 1 });
+    // The agent gets its own words back.
+    expect((await asked).action).toBe("Pay\u200b");
+    expect(home.focusChrome).not.toHaveBeenCalled();
+  });
+
+  it("opens a long request as a modal only over its own tab, and as a bar elsewhere", async () => {
+    const home = fakeWindow();
+    home.active = "t2";
+    const { ctx, service } = setup({ t1: home, t2: home }, home);
+    const message = "First paragraph.\n\nSecond paragraph.";
+    const asked = service.ask("t1", { ...prompt, message }, 60_000);
+    expect(ctx.dialogs.current(home)).toBeNull();
+    expect(ctx.dialogs.bars(home)).toHaveLength(1);
+    home.active = "t1";
+    ctx.dialogs.tabShown(home);
+    expect(ctx.dialogs.current(home)).toMatchObject({ detail: message, seen: true, facts: [{ icon: "agent", value: "claude-code" }, { icon: "site", value: "central.example.com" }] });
+    expect(ctx.dialogs.bars(home)).toEqual([]);
+    home.active = "t2";
+    ctx.dialogs.tabShown(home);
+    expect(ctx.dialogs.current(home)).toBeNull();
+    expect(ctx.dialogs.bars(home)).toHaveLength(1);
+    service.forgetTab("t1");
+    expect((await asked).outcome).toBe("closed");
+  });
+
+  it("takes the keyboard only once the person has stopped typing, or opens it", async () => {
+    vi.useFakeTimers();
+    const home = fakeWindow();
+    home.active = "t1";
+    home.idle = false;
+    const { ctx, service } = setup({ t1: home }, home);
+    const asked = service.ask("t1", { ...prompt, message: "One\nTwo" }, 60_000);
+    const open = () => ctx.dialogs.current(home);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(open()?.takesKeyboard).toBeFalsy();
+    expect(home.focusChrome).not.toHaveBeenCalled();
+    home.idle = true;
+    await vi.advanceTimersByTimeAsync(400);
+    expect(open()?.takesKeyboard).toBe(true);
+    expect(home.focusChrome).toHaveBeenCalledTimes(1);
+
+    const { id } = open()!;
+    ctx.dialogs.fold(home, id, true);
+    expect(open()).toBeNull();
+    expect(ctx.dialogs.bars(home)[0]).toMatchObject({ id, takesKeyboard: false });
+    ctx.dialogs.keyboard(home, id, false);
+    expect(home.focusContent).toHaveBeenCalledTimes(1);
+    ctx.dialogs.fold(home, id, false);
+    expect(open()).toMatchObject({ id, takesKeyboard: true });
+    expect(home.focusChrome).toHaveBeenCalledTimes(2);
+
+    ctx.dialogs.answer(home, id, { button: 1 });
+    expect((await asked).outcome).toBe("done");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("shows one modal at a time: the rest are bars, and folding one does not bring up the next", async () => {
+    const home = fakeWindow();
+    home.active = "t1";
+    const { ctx, service } = setup({ t1: home }, home);
+    const first = service.ask("t1", { ...prompt, message: "First\nrequest" }, 60_000);
+    const second = service.ask("t1", { ...prompt, message: "Second\nrequest" }, 60_000);
+    const open = () => ctx.dialogs.current(home)?.detail ?? ctx.dialogs.current(home)?.title;
+    expect(open()).toBe("First\nrequest");
+    const [behind] = ctx.dialogs.bars(home);
+    expect(behind).toMatchObject({ detail: "Second\nrequest" });
+    expect(behind!.seen).toBeUndefined();
+
+    // A question that can only be a modal comes first; the request comes back after it.
+    const upload = ctx.dialogs.ask({ tone: "warning", title: "Upload files?", message: "", buttons: ["No", "Yes"], defaultId: 0, cancelId: 0 }, home);
+    expect(open()).toBe("Upload files?");
+    expect(ctx.dialogs.bars(home)).toHaveLength(2);
+    vi.mocked(home.focusContent).mockClear();
+    ctx.dialogs.keyboard(home, "gone", false);
+    expect(home.focusContent).not.toHaveBeenCalled();
+    ctx.dialogs.answer(home, ctx.dialogs.current(home)!.id, { button: 0 });
+    await upload;
+    expect(open()).toBe("First\nrequest");
+
+    ctx.dialogs.fold(home, ctx.dialogs.current(home)!.id, true);
+    expect(open()).toBeUndefined();
+    ctx.dialogs.fold(home, behind!.id, false);
+    expect(open()).toBe("Second\nrequest");
+    ctx.dialogs.answer(home, behind!.id, { button: 0 });
+    expect((await second).outcome).toBe("cancelled");
+    expect(open()).toBeUndefined();
+    service.forgetTab("t1");
+    expect((await first).outcome).toBe("closed");
   });
 
   it("answers closed at once for a tab that is gone", async () => {

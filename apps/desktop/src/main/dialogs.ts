@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { dialog } from "electron";
 import { attentionNotice } from "../shared/attention";
 import { cancelAnswer, fieldValues, formBlocks, formValues, toneOf, type DialogAnswer, type DialogSpec, type DialogView } from "../shared/dialog";
+import { visibleText } from "../shared/dialog-files";
 import type { DialogInfo, TabId } from "@corvus/shared";
 import type { WebContents } from "electron";
 import type { AppContext } from "./context";
@@ -12,7 +13,15 @@ import type { BrowserWindowCtl } from "./window";
 interface Pending {
   view: DialogView;
   resolve: (answer: DialogAnswer) => void;
+  /** The person folded this foldable question, or opened another one instead. */
+  folded?: boolean;
+  /** While a foldable question is open: stops waiting for the keyboard to be free. */
+  stopWaiting?: () => void;
 }
+
+/** A question that opened by itself takes the keyboard once the person has typed nothing for this long. */
+const QUIET_MS = 1000;
+const QUIET_CHECK_MS = 200;
 
 /**
  * Corvus's modal dialogs (shared/dialog.ts). Each window shows its questions one at a time over its
@@ -24,14 +33,77 @@ export class DialogService {
 
   constructor(private readonly ctx: AppContext) {}
 
-  /** The modal question a window shows now, if any (one at a time, in order). */
+  /**
+   * The modal question a window shows now, if any (one at a time, in order). A foldable one gives way
+   * to those that can only be a modal, and shows only over its own tab.
+   */
   current(win: BrowserWindowCtl): DialogView | null {
-    return this.queues.get(win)?.find((p) => !p.view.bar)?.view ?? null;
+    const queue = this.queues.get(win) ?? [];
+    const modal = queue.find((p) => !p.view.bar);
+    if (modal) return modal.view;
+    return queue.find((p) => p.view.foldable && !p.folded && p.view.tabId === win.activeTab()?.id)?.view ?? null;
   }
 
   /** The questions shown as bars under the toolbar (they do not wait for each other). */
   bars(win: BrowserWindowCtl): DialogView[] {
-    return (this.queues.get(win) ?? []).filter((p) => p.view.bar).map((p) => p.view);
+    const open = this.current(win)?.id;
+    return (this.queues.get(win) ?? []).filter((p) => p.view.bar && p.view.id !== open).map((p) => p.view);
+  }
+
+  /** The person folds the open question into its bar, or opens it from there in place of any other of its tab. */
+  fold(win: BrowserWindowCtl, id: string, folded: boolean): void {
+    const queue = this.queues.get(win) ?? [];
+    const pending = queue.find((p) => p.view.id === id);
+    if (!pending?.view.foldable) return;
+    // Those of the tab that wait behind it stay bars: folding one must not bring up the next.
+    for (const p of queue) if (p.view.foldable && p.view.tabId === pending.view.tabId) p.folded = true;
+    pending.folded = folded;
+    this.follow(win);
+    if (!folded) this.giveKeyboard(win, pending);
+    win.pushState();
+  }
+
+  /** The open foldable question needs the keyboard, or held it and closed: then the page gets it back, unless another question is up. */
+  keyboard(win: BrowserWindowCtl, id: string, wanted: boolean): void {
+    const open = this.current(win);
+    if (wanted ? open?.id === id : !open) {
+      if (wanted) win.focusChrome();
+      else win.focusContent();
+    }
+  }
+
+  /** Another tab is on screen: its questions open, and those of the one before fold. */
+  tabShown(win: BrowserWindowCtl): void {
+    if (this.queues.has(win)) this.follow(win);
+  }
+
+  /** Keeps track of which foldable question is open, after anything that may have changed it. */
+  private follow(win: BrowserWindowCtl): void {
+    const open = this.current(win)?.id;
+    for (const p of this.queues.get(win) ?? []) {
+      if (!p.view.foldable) continue;
+      if (p.view.id !== open) {
+        p.stopWaiting?.();
+        p.stopWaiting = undefined;
+        if (p.view.takesKeyboard) p.view = { ...p.view, takesKeyboard: false };
+      } else if (!p.stopWaiting) {
+        p.view = { ...p.view, seen: true };
+        const since = Date.now();
+        const timer = setInterval(() => {
+          if (Date.now() - since < QUIET_MS || !win.keyboardIdle(QUIET_MS)) return;
+          this.giveKeyboard(win, p);
+          win.pushState();
+        }, QUIET_CHECK_MS);
+        p.stopWaiting = () => clearInterval(timer);
+      }
+    }
+  }
+
+  private giveKeyboard(win: BrowserWindowCtl, pending: Pending): void {
+    if (this.current(win)?.id !== pending.view.id) return;
+    pending.stopWaiting?.();
+    pending.view = { ...pending.view, takesKeyboard: true };
+    win.focusChrome();
   }
 
   /** Converts an Electron message box (options as for dialog.showMessageBox) and asks it. */
@@ -127,6 +199,7 @@ export class DialogService {
     const queue = this.queues.get(win) ?? [];
     this.queues.delete(win);
     for (const p of queue) {
+      p.stopWaiting?.();
       if (p.view.notify) this.ctx.attention.withdraw(p.view.id);
       p.resolve(cancelAnswer(p.view));
     }
@@ -138,6 +211,7 @@ export class DialogService {
     if (!queue || index < 0) return;
     const [pending] = queue.splice(index, 1);
     if (queue.length === 0) this.queues.delete(win);
+    pending!.stopWaiting?.();
     if (pending!.view.notify) this.ctx.attention.withdraw(id);
     pending!.resolve(answer);
     this.show(win);
@@ -150,6 +224,7 @@ export class DialogService {
    */
   private show(win: BrowserWindowCtl): void {
     if (win.win.isDestroyed()) return;
+    this.follow(win);
     const current = this.current(win);
     if (current && !current.bar) {
       win.askForAttention();
@@ -167,11 +242,12 @@ export class DialogService {
   }
 
   private async native(spec: DialogSpec): Promise<DialogAnswer> {
+    const detail = [spec.detail, ...(spec.files ?? []).map((f) => visibleText(f.path))].filter(Boolean).join("\n");
     const { response, checkboxChecked } = await dialog.showMessageBox({
       type: spec.tone === "danger" ? "warning" : spec.tone === "question" ? "question" : spec.tone === "warning" ? "warning" : "info",
       title: spec.title,
       message: spec.message,
-      ...(spec.detail ? { detail: spec.detail } : {}),
+      ...(detail ? { detail } : {}),
       buttons: spec.buttons,
       defaultId: spec.defaultId,
       cancelId: spec.cancelId,

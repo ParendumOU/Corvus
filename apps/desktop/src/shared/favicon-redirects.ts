@@ -72,6 +72,10 @@ export function isPersonInput(type: string): boolean {
   return PERSON_INPUT.has(type);
 }
 
+export function isKeyInput(type: string): boolean {
+  return type === "rawKeyDown" || type === "keyDown";
+}
+
 /**
  * The pages one tab's navigation goes through before a page stays open: the address it started
  * from, each server redirect, and the pages that sent it on by themselves right after they opened

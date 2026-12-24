@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { app, nativeImage, type NativeImage, type WebContents } from "electron";
+import { BaseWindow, app, nativeImage, type NativeImage, type WebContents } from "electron";
 import { AGENT_RENDER_CAP, AGENT_RENDER_CAP_LOW_MEMORY, OPEN_ALL_LOAD_NOW } from "../shared/background-tabs";
 import { OTHER_FOLDER_ID } from "../shared/bookmark-tree";
 import { openBookmarkFolder } from "./bookmark-actions";
@@ -485,8 +485,12 @@ export async function runBgTabsSmoke(ctx: AppContext, h: BgTabsSmokeHelpers): Pr
     await sleep(500);
     const box = win.win.getContentBounds();
     const clicksBefore = (await pageState(front.view.webContents))?.clicks ?? 0;
-    const sent = personInput(box.x + content.x + 160, box.y + content.y + 250);
-    if (sent !== null) await until(async () => ((await pageState(front.view.webContents))?.clicks ?? 0) > clicksBefore);
+    // The first press can be lost after an earlier step (docs/ROADMAP.md): what counts is that none ever reaches a hidden tab.
+    let sent: boolean | null = null;
+    for (let tries = 0; tries < 3; tries++) {
+      sent = personInput(box.x + content.x + 160, box.y + content.y + 250);
+      if (sent === null || (await until(async () => ((await pageState(front.view.webContents))?.clicks ?? 0) > clicksBefore, 4000))) break;
+    }
     const frontInput = await pageState(front.view.webContents);
     const agentInput = await Promise.all(agentTabs.map((t) => pageState(win.getTab(t.id)!.view.webContents)));
     if (sent === null) log("background tabs: person input check skipped", "no X test input on this display");
@@ -494,7 +498,7 @@ export async function runBgTabsSmoke(ctx: AppContext, h: BgTabsSmokeHelpers): Pr
       check(
         "background tabs: the person's click and keys go to the tab on screen only",
         (frontInput?.clicks ?? 0) > clicksBefore && agentInput.every((s) => s !== null && s.clicks === 0 && s.keys === 0),
-        { front: frontInput && { clicks: frontInput.clicks - clicksBefore, keys: frontInput.keys }, agents: agentInput.map((s) => s && s.clicks + s.keys) },
+        { front: frontInput && { clicks: frontInput.clicks - clicksBefore, keys: frontInput.keys }, agents: agentInput.map((s) => s && s.clicks + s.keys), at: box, windows: BaseWindow.getAllWindows().map((w) => ({ title: w.getTitle(), bounds: w.getBounds(), visible: w.isVisible(), focused: w.isFocused() })) },
       );
 
     // "Open all" on a folder: the first few load at once, the rest when first shown, named after their bookmarks.

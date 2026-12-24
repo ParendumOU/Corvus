@@ -117,7 +117,12 @@ export interface WindowState extends BrowserWindowExtras, AssistWindowExtras, Co
 }
 
 export type ChromeCommand =
-  | { type: "focus-omnibox"; selectAll: boolean }
+  /**
+   * `newTab`: the new tab page that was just shown, whose address starts empty (its state may arrive
+   * later). Without it and without `selectAll`, the address bar goes on where it was. `request` goes
+   * back with ui.omniboxReady.
+   */
+  | { type: "focus-omnibox"; selectAll: boolean; newTab?: TabId; request?: number }
   | { type: "close-overlays" }
   /** `listen`: start dictating into it at once (the voice command shortcut). */
   | { type: "open-command-palette"; listen?: boolean }
@@ -149,6 +154,10 @@ export interface ChromeRpc extends BrowserChromeRpc, AssistChromeRpc, WorkspaceC
    */
   "dialog.answer"(id: string, button: number, checked: boolean, value: string, values?: string[], choice?: number): void;
   "dialog.copy"(id: string, block: number): void;
+  /** Folds the open question (DialogSpec.foldable) into its bar, or opens it again; it stays unanswered. */
+  "dialog.fold"(id: string, folded: boolean): void;
+  /** The open foldable question needs the keyboard, or held it and is gone: the page gets it back. */
+  "dialog.keyboard"(id: string, wanted: boolean): void;
   /**
    * The bar's bookmarks from index `from` on, which do not fit in the bar. `icons`: each one's icon
    * as the bar draws it (bookmark id to a 32px PNG data: URL, shown at 16px).
@@ -158,6 +167,8 @@ export interface ChromeRpc extends BrowserChromeRpc, AssistChromeRpc, WorkspaceC
   "ui.focusContent"(): void;
   /** Another part of this window (its page, a side panel) holds the keyboard, not Corvus's UI and not another app. */
   "ui.keyboardElsewhere"(): boolean;
+  /** The address bar has the caret, as focus-omnibox asked (null: it took it as Corvus's UI loaded): keys typed meanwhile follow. */
+  "ui.omniboxReady"(request: number | null): void;
   "tabs.create"(opts?: { url?: string; groupId?: GroupId; background?: boolean }): TabId;
   "tabs.close"(tabId: TabId): void;
   "tabs.activate"(tabId: TabId): void;

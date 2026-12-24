@@ -245,7 +245,7 @@ export class LiveHistoryService {
     const runtime = win.profile;
     const config = runtime.liveHistory.get();
     if (win.isPrivate || config.enabled !== null || config.noticeShown || win.win.isDestroyed()) return;
-    if (win.activeTab()?.agentControlled || this.ctx.dialogs.bars(win).length > 0 || this.ctx.defaultBrowser.offerFor(win)) return;
+    if (win.activeTab()?.agentControlled || this.ctx.dialogs.bars(win).length > 0 || this.ctx.dialogs.current(win)?.bar || this.ctx.defaultBrowser.offerFor(win)) return;
     const names = [...new Set([...(this.followed.get(runtime)?.values() ?? [])].map((f) => liveSourceName(f.source.mark)))];
     if (names.length === 0) return;
     runtime.liveHistory.setNoticeShown(true);

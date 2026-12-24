@@ -40,6 +40,7 @@ import type {
 import type { WebContents } from "electron";
 import { OTHER_FOLDER_ID } from "../shared/bookmark-tree";
 import { certAgentError } from "../shared/cert-errors";
+import { totalBytes, visibleText, type DialogFile } from "../shared/dialog-files";
 import { isExecutableFilename, uniqueFilename } from "../shared/downloads";
 import { hasOwnPage } from "../shared/download-trust";
 import { isAgentAllowedUrl } from "../shared/internal-urls";
@@ -92,6 +93,11 @@ const UPLOAD_APPROVAL_MS = 5 * 60 * 1000;
  */
 export function isRemoteOrDevicePath(p: string): boolean {
   return /^[\\/]{2}/.test(p);
+}
+
+/** A Windows path to a stream inside a file (setup.exe::$DATA, x.txt:hidden): its name hides what is really sent. */
+export function isStreamPath(p: string): boolean {
+  return /^[a-z]:.*:/is.test(p);
 }
 
 function hostOf(url: string): string {
@@ -636,7 +642,7 @@ export class Controller implements BrowserController {
     const { window, wc } = await this.page(id);
     this.touch(window, id);
     await this.ctx.agents.beforeAction(window, id, wc, { kind: "read" });
-    const data = await wc.printToPDF({ landscape: opts.landscape === true, printBackground: opts.printBackground === true });
+    const data = await this.ctx.webDark.onPaper(wc, () => wc.printToPDF({ landscape: opts.landscape === true, printBackground: opts.printBackground === true }));
     const dir = this.ctx.downloads.directory();
     fs.mkdirSync(dir, { recursive: true });
     const base = (wc.getTitle() || "page").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").trim().slice(0, 80) || "page";
@@ -668,14 +674,16 @@ export class Controller implements BrowserController {
     // Checked for every path before the first file system call: one remote path must not reach the network.
     const remote = paths.find(isRemoteOrDevicePath);
     if (remote !== undefined) throw new AgentError(`Network and device paths cannot be uploaded: ${remote}. Copy the file to a local folder first.`);
-    let total = 0;
+    const files: DialogFile[] = [];
     for (const p of paths) {
       if (!path.isAbsolute(p)) throw new AgentError(`Not an absolute path: ${p}`);
+      if (isStreamPath(p)) throw new AgentError(`Not a plain file path: ${p}`);
       const stat = await fs.promises.stat(p).catch(() => null);
       if (!stat?.isFile()) throw new AgentError(`No such file: ${p}`);
       if (isExecutableFilename(path.basename(p))) throw new AgentError(`Refusing to upload a program for an agent: ${path.basename(p)}`);
-      total += stat.size;
+      files.push({ path: p, bytes: stat.size });
     }
+    const total = totalBytes(files);
     if (total > UPLOAD_MAX_BYTES) throw new AgentError(`The files add up to ${total} bytes, over the ${UPLOAD_MAX_BYTES} byte cap`);
     this.touch(window, id);
     if (ref === undefined) {
@@ -683,7 +691,7 @@ export class Controller implements BrowserController {
       if (!chooser) throw new AgentError("No file chooser is open. Click the page's upload button first, or pass the ref of its file input (role file-input in page_snapshot).");
       if (chooser.backendNodeId === null) throw new AgentError("This page's file picker has no file input to fill. Call request_user_action so the user can pick the file.");
       if (!chooser.multiple && paths.length > 1) throw new AgentError("This file chooser takes one file");
-      await this.approveUpload(window, id, wc, paths);
+      await this.approveUpload(window, id, wc, files);
       await this.ctx.fileChoosers.answer(wc, chooser, paths);
       return { files: paths.length };
     }
@@ -702,7 +710,7 @@ export class Controller implements BrowserController {
     })) as { result?: { value?: string } };
     if (kind.result?.value === "other") throw new AgentError(`Element ${ref} is not a file input`);
     if (kind.result?.value === "single" && paths.length > 1) throw new AgentError(`Element ${ref} takes one file`);
-    await this.approveUpload(window, id, wc, paths);
+    await this.approveUpload(window, id, wc, files);
     await dbg.sendCommand("DOM.setFileInputFiles", { files: paths, objectId });
     return { files: paths.length };
   }
@@ -711,19 +719,25 @@ export class Controller implements BrowserController {
    * A page's text can talk an agent into sending a private file, so the person sees which files go
    * to which site and allows it, unless they let this agent act on its own (signsInWithoutAsking).
    */
-  private async approveUpload(window: BrowserWindowCtl, id: TabId, wc: WebContents, paths: string[]): Promise<void> {
+  private async approveUpload(window: BrowserWindowCtl, id: TabId, wc: WebContents, files: DialogFile[]): Promise<void> {
     const client = this.ctx.agents.currentClient;
     if (signsInWithoutAsking(this.ctx.settings.get(), client)) return;
-    const vars = { client, host: hostOf(wc.getURL()) };
+    const host = hostOf(wc.getURL()) || wc.getURL().slice(0, 80);
+    const vars = { client: visibleText(client), host, n: files.length };
+    const message = files.length === 1 ? tr("\"{client}\" wants to upload 1 file to {host}", vars) : tr("\"{client}\" wants to upload {n} files to {host}", vars);
     const answer = await this.ctx.dialogs.askAboutTab(
       window,
       id,
-      { message: tr("\"{client}\" wants to upload files to {host}", vars), action: tr("Review") },
+      { message, action: tr("Review") },
       {
         tone: "warning",
         title: tr("Upload files?"),
-        message: tr("\"{client}\" wants to upload these files to {host}:", vars),
-        detail: paths.join("\n"),
+        message,
+        facts: [
+          { icon: "agent", label: tr("Asked by"), value: client },
+          { icon: "site", label: tr("Files go to"), value: host },
+        ],
+        files,
         buttons: [tr("Don't upload"), tr("Upload")],
         defaultId: 0,
         cancelId: 0,

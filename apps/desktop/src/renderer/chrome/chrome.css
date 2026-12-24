@@ -36,17 +36,36 @@ body,
   padding-left: 80px;
 }
 
+/* Once its tabs are at their minimum width the list scrolls (with the wheel, and to keep the active
+   one in view: see TabStrip.tsx), instead of running under the buttons and the window controls. The
+   8px on its sides leave room for the active tab's bottom corners. An edge with more tabs behind it
+   fades. */
 .tabs {
   display: flex;
   align-items: flex-end;
   min-width: 0;
   flex: 0 1 auto;
   height: 100%;
-  padding-top: 6px;
+  margin-left: -8px;
+  padding: 6px 8px 0;
   gap: 0;
+  overflow: hidden;
+}
+.tabs.more-left,
+.tabs.more-right {
+  --fade-left: 0px;
+  --fade-right: 0px;
+  mask-image: linear-gradient(90deg, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+}
+.tabs.more-left {
+  --fade-left: 16px;
+}
+.tabs.more-right {
+  --fade-right: 16px;
 }
 
 .strip-drag {
+  -webkit-app-region: drag;
   flex: 1 1 0;
   min-width: 24px;
   height: 100%;
@@ -62,7 +81,7 @@ body,
   width: 232px;
   min-width: 44px;
   height: 34px;
-  padding: 0 8px 0 12px;
+  padding: 0 10px;
   border-radius: 9px 9px 0 0;
   color: var(--text-2);
   cursor: default;
@@ -87,10 +106,12 @@ body,
   opacity: 0;
 }
 .tab:hover:not(.active) {
-  background: var(--hover);
-  border-radius: 9px;
-  height: 30px;
-  margin-bottom: 4px;
+  /* A pill 4px short of the strip's bottom. The tab keeps its box and the icon its place: a tab that
+     shrank would lose the pointer at its bottom edge, and flicker there. */
+  background: var(--hover) padding-box;
+  border-bottom: 4px solid transparent;
+  border-radius: 9px 9px 9px 9px / 9px 9px 13px 13px;
+  padding-top: 4px;
 }
 .tab.active {
   background: var(--toolbar);
@@ -114,9 +135,9 @@ body,
 .tab.selected:not(.active):hover {
   background: color-mix(in srgb, var(--toolbar) 55%, var(--strip));
   color: var(--text);
-  height: 34px;
-  margin-bottom: 0;
+  border-bottom: 0;
   border-radius: 9px 9px 0 0;
+  padding-top: 0;
 }
 .tab.selected::before,
 .tab.selected + .tab::before {
@@ -155,6 +176,9 @@ body,
   align-items: center;
   justify-content: center;
   flex: none;
+}
+.tab:not(.pinned) .tab-icon {
+  margin-left: 2px;
 }
 /* A pane of the window's split: a small two-pane badge on its icon. */
 .in-split .tab-icon::before {
@@ -216,6 +240,11 @@ body,
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
+/* No room for it next to the icon and the sound: the ring around the icon says it. */
+.tab.pinned .ai-badge,
+.v-tab.pinned .ai-badge {
+  display: none;
+}
 /* A sleeping tab (its page unloaded to save memory) fades until it wakes. */
 .tab.sleeping:not(.active) .tab-icon,
 .tab.sleeping:not(.active) .tab-title,
@@ -234,6 +263,7 @@ body,
   justify-content: center;
   width: 32px;
   height: 32px;
+  padding: 0;
   border: none;
   border-radius: 50%;
   background: transparent;
@@ -242,20 +272,32 @@ body,
   opacity: 0;
   cursor: pointer;
 }
+.tab .tab-close {
+  margin-right: -2px;
+}
 .tab:hover .tab-close,
 .tab.active .tab-close {
   opacity: 1;
 }
 /* Narrow tabs. A container query measures the tab's content box: its width less its 20px of
    padding (a 108px tab is 88px here). The close button stays on the right.
+   - Up to 120px: no AI badge (the ring around the icon stays), which with the sound icon pushed the
+     close button out of the tab.
    - Up to 88px: a smaller close button, so the title keeps its room.
+   - Up to 80px: the sound icon and the close button no longer fit together: the active tab keeps the
+     button, the others the sound icon.
    - Up to 60px: an inactive tab would be mostly its (hidden but clickable) close button, and
      clicking it to switch to the tab closed it: as in Chrome, only the active tab keeps the button,
      with its icon (no room is left for its title).
    - Under 48px (the icon and the button no longer fit side by side): inactive tabs show their icon
-     alone, centred; the active one, as in Chrome, only its close button. */
+     alone, centred; the active one, as in Chrome, only its close button, centred too. */
 .tab:not(.pinned) {
   container-type: inline-size;
+}
+@container (width <= 120px) {
+  .tab .ai-badge {
+    display: none;
+  }
 }
 @container (width <= 88px) {
   .tab-close {
@@ -263,11 +305,15 @@ body,
     height: 24px;
   }
 }
+@container (width <= 80px) {
+  .tab.active .tab-audio,
+  .tab:not(.active) .tab-audio ~ .tab-close {
+    display: none;
+  }
+}
 @container (width <= 60px) {
   .tab:not(.active) .tab-close,
-  .tab.active .tab-title,
-  .tab.active .tab-audio,
-  .tab.active .ai-badge {
+  .tab.active .tab-title {
     display: none;
   }
   .tab.active .tab-close {
@@ -277,11 +323,11 @@ body,
 @container (width < 48px) {
   .tab .tab-title,
   .tab .tab-audio,
-  .tab .ai-badge,
   .tab.active .tab-icon {
     display: none;
   }
-  .tab .tab-icon {
+  .tab:not(.pinned) .tab-icon,
+  .tab.active .tab-close {
     margin: 0 auto;
   }
 }
@@ -428,7 +474,7 @@ body,
 .new-tab-btn {
   -webkit-app-region: no-drag;
   align-self: center;
-  margin: 0 0 2px 4px;
+  margin: 6px 0 2px;
   width: 28px;
   height: 28px;
 }
@@ -1151,6 +1197,7 @@ body,
   -webkit-app-region: no-drag;
 }
 .v-pinned {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -1163,6 +1210,7 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: none;
   height: 32px;
   padding: 0 4px 0 8px;
   border-radius: 7px;
@@ -1213,10 +1261,12 @@ body,
 .v-tab.pinned {
   width: 34px;
   height: 34px;
+  gap: 4px;
   justify-content: center;
   padding: 0;
 }
 .v-group {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1255,6 +1305,7 @@ body,
   font-weight: 500;
 }
 .v-newtab {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1277,6 +1328,7 @@ body,
 }
 .v-tabs.collapsed .v-tab {
   width: 36px;
+  gap: 4px;
   justify-content: center;
   padding: 0;
 }
@@ -1348,6 +1400,9 @@ body,
 .chrome-root.maximized .tabs {
   padding-top: 0;
 }
+.chrome-root.maximized .new-tab-btn {
+  margin-top: 0;
+}
 .chrome-root.maximized .tab {
   height: 40px;
   border-top: 6px solid transparent;
@@ -1355,11 +1410,9 @@ body,
   border-radius: 9px 9px 0 0 / 15px 15px 0 0;
 }
 .chrome-root.maximized .tab:hover:not(.active) {
-  height: 36px;
-  border-radius: 9px / 15px 15px 9px 9px;
+  border-radius: 9px / 15px 15px 13px 13px;
 }
 .chrome-root.maximized .tab.selected:not(.active):hover {
-  height: 40px;
   border-radius: 9px 9px 0 0 / 15px 15px 0 0;
 }
 

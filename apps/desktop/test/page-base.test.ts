@@ -9,6 +9,13 @@ describe("pageBaseColor", () => {
     }
   });
 
+  it("paints it dark in dark mode for web pages, whatever the UI theme", () => {
+    for (const dark of [true, false]) {
+      expect(pageBaseColor("https://www.boe.es/", dark, true)).toBe(PAGE_BASE.darkWeb);
+      expect(pageBaseColor("corvus://settings/", dark, true)).toBe(dark ? PAGE_BASE.dark : PAGE_BASE.light);
+    }
+  });
+
   it("follows the theme for Corvus pages, including a new tab's blank pre-paint", () => {
     for (const url of ["corvus://newtab/", "corvus://settings/#agents", "corvus://pdf/?url=x", "corvus://crash/?reason=oom"]) {
       expect(pageBaseColor(url, true)).toBe(PAGE_BASE.dark);

@@ -86,6 +86,10 @@ export const ES: Record<string, string> = {
   // ------------------------------------------------------------------ appearance
   Appearance: "Apariencia",
   Theme: "Tema",
+  "Dark mode for web pages": "Modo oscuro para las páginas web",
+  "Uses each site's own dark theme, or darkens the page when it has none. To change one site, click the icon next to its address.": "Usa el tema oscuro de cada sitio, u oscurece la página si no tiene. Para cambiarlo en un sitio, haz clic en el icono junto a su dirección.",
+  "Follow Corvus's theme": "Según el tema de Corvus",
+  "Always on": "Siempre",
   Light: "Claro",
   Dark: "Oscuro",
   Language: "Idioma",

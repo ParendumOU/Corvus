@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgentError, Controller, isRemoteOrDevicePath } from "../src/main/controller";
+import { AgentError, Controller, isRemoteOrDevicePath, isStreamPath } from "../src/main/controller";
 import type { AppContext } from "../src/main/context";
 
 function controllerWithTab(): Controller {
@@ -25,6 +25,13 @@ describe("isRemoteOrDevicePath", () => {
 
   it("lets local paths through", () => {
     for (const p of ["C:\\Users\\me\\x.txt", "/home/me/x.txt", "D:/files/x.pdf"]) expect(isRemoteOrDevicePath(p)).toBe(false);
+  });
+});
+
+describe("isStreamPath", () => {
+  it("flags a stream of a file, not a drive letter or a colon in a POSIX name", () => {
+    for (const p of ["C:\\x\\setup.exe::$DATA", "D:/x.txt:hidden.exe"]) expect(isStreamPath(p)).toBe(true);
+    for (const p of ["C:\\Users\\me\\x.txt", "/home/me/10:30.txt"]) expect(isStreamPath(p)).toBe(false);
   });
 });
 

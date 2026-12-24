@@ -196,6 +196,21 @@ export function SiteInfoPopover({ anchor, onClose }: { anchor: Anchor; onClose: 
           ))}
         </ul>
       )}
+      {info.dark && (
+        <div className="site-zoom site-dark">
+          <span className="grow">{t("Dark mode")}</span>
+          <select
+            className="input"
+            aria-label={t("Dark mode for this site")}
+            value={info.dark.choice ?? ""}
+            onChange={(e) => void api.call("site.setDark", (e.target.value || null) as "on" | "off" | null).then(setInfo)}
+          >
+            <option value="">{info.dark.general ? t("As in Settings (on)") : t("As in Settings (off)")}</option>
+            <option value="on">{t("On for this site")}</option>
+            <option value="off">{t("Off for this site")}</option>
+          </select>
+        </div>
+      )}
       {info.zoomPercent !== 100 && (
         <div className="site-zoom">
           <span className="grow">{t("Zoom {zoomPercent}%", { zoomPercent: info.zoomPercent })}</span>

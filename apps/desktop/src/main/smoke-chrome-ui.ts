@@ -56,7 +56,7 @@ const tabPartsJs = (id: string): string => `(() => {
 /**
  * What a tab of `width` px shows (see the narrow tab rules in chrome.css): its icon, except the
  * active tab when only its close button fits; its title unless there is no room; the close button
- * on the right, always on the active tab, on a hovered one while it is not most of the tab. Returns
+ * on the right (centred when it is alone), always on the active tab, on a hovered one while it is not most of the tab. Returns
  * the problems found.
  */
 function narrowTabProblems(parts: TabParts | null, width: number, active: boolean): string[] {
@@ -71,7 +71,9 @@ function narrowTabProblems(parts: TabParts | null, width: number, active: boolea
   if (closeShown !== Boolean(parts.close)) problems.push(closeShown ? "no close button" : "close button shown");
   const close = parts.close;
   if (close) {
-    if (close.right > parts.tab.right || close.right < parts.tab.right - 12) problems.push("close button not at the right edge");
+    if (!iconShown) {
+      if (Math.abs(close.left + close.right - parts.tab.left - parts.tab.right) > 3) problems.push("close button alone but not centred");
+    } else if (close.right > parts.tab.right || close.right < parts.tab.right - 12) problems.push("close button not at the right edge");
     if (parts.icon && close.left < parts.icon.right) problems.push("close button over the icon");
     if (parts.title && close.left < parts.title.right) problems.push("close button over the title");
   }
@@ -154,7 +156,7 @@ export async function runChromeUiSmoke(ctx: AppContext, h: ChromeUiSmokeHelpers)
     await waitForJs(chrome, "document.querySelector('.shield-popover')");
     const hits = (await chrome.executeJavaScript(`(() => {
       const at = (el, dx) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.left + dx, r.top + r.height / 2)?.className ?? null; };
-      return [at(document.querySelector('.omni-input'), 40), at(document.querySelector('.tab'), 20)];
+      return [at(document.querySelector('.omni-input'), 40), at(document.querySelector('.tab.active'), 20)];
     })()`)) as Array<string | null>;
     const omni = (await chrome.executeJavaScript("(() => { const r = document.querySelector('.omni-input').getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()")) as { x: number; y: number };
     chrome.sendInputEvent({ type: "mouseDown", x: omni.x, y: omni.y, button: "left", clickCount: 1 });

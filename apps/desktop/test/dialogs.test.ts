@@ -5,7 +5,7 @@ import { DialogService } from "../src/main/dialogs";
 import { PageDialogs, type PageDialogAnswer } from "../src/main/page-dialogs";
 import type { AppContext } from "../src/main/context";
 import type { BrowserWindowCtl } from "../src/main/window";
-import type { DialogSpec } from "../src/shared/dialog";
+import { needsRoom, type DialogSpec } from "../src/shared/dialog";
 
 function fakeWindow(): BrowserWindowCtl & { pushes: number } {
   const w = {
@@ -72,6 +72,19 @@ describe("Corvus's dialogs", () => {
     const cancelled = service.ask(spec("Edit bookmark", { fields }));
     service.forget(win);
     expect((await cancelled).values).toEqual(["Old", "https://old.test/"]);
+  });
+});
+
+describe("an agent's request", () => {
+  it("fits a bar when it is one short line, and needs a modal for anything more", () => {
+    expect(needsRoom("Sign in to your account, then click Done")).toBe(false);
+    expect(needsRoom("  Sign in \n")).toBe(false);
+    expect(needsRoom("a".repeat(140))).toBe(false);
+    expect(needsRoom("a".repeat(141))).toBe(true);
+    expect(needsRoom("One\nTwo")).toBe(true);
+    expect(needsRoom("One\u2028Two")).toBe(true);
+    expect(needsRoom("Sign in", [])).toBe(false);
+    expect(needsRoom("Sign in", [{ kind: "copy", value: "x" }])).toBe(true);
   });
 });
 

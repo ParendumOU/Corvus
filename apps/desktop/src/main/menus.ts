@@ -68,6 +68,11 @@ const mod = process.platform === "darwin" ? "Cmd" : "Ctrl";
 const viewSourceKey = process.platform === "darwin" ? "Alt+Cmd+U" : "Ctrl+U";
 const lockKey = process.platform === "darwin" ? "Ctrl+Cmd+L" : "Alt+L";
 
+function print(ctx: AppContext, tab: TabRuntime | null | undefined): void {
+  const wc = pageOf(tab?.view);
+  if (wc) ctx.webDark.print(wc);
+}
+
 export function showAppMenu(ctx: AppContext, win: BrowserWindowCtl, x: number, y: number): void {
   const active = win.activeTab();
   const recordingFlow = ctx.flows.isRecording(win);
@@ -136,7 +141,7 @@ export function showAppMenu(ctx: AppContext, win: BrowserWindowCtl, x: number, y
         ],
       },
       ...(process.platform === "darwin" ? [] : [{ label: tr("Full screen"), accelerator: "F11", click: () => win.runCommand({ type: "toggle-fullscreen" }) }]),
-      { label: tr("Print…"), enabled: Boolean(active), click: () => pageOf(active?.view)?.print() },
+      { label: tr("Print…"), enabled: Boolean(active), click: () => print(ctx, active) },
       { label: tr("View page source"), accelerator: viewSourceKey, enabled: active ? viewSourceUrl(pageUrl(active)) !== null : false, click: () => win.runCommand({ type: "view-source" }) },
       { label: tr("Developer tools"), accelerator: "F12", enabled: Boolean(active), click: () => win.runCommand({ type: "devtools" }) },
       { type: "separator" },
@@ -619,7 +624,7 @@ export function showPageContextMenu(ctx: AppContext, win: BrowserWindowCtl, tab:
       { label: tr("Reload"), click: () => pageOf(tab.view)?.reload() },
       { type: "separator" },
       { label: tr("Find…"), accelerator: `${mod}+F`, click: () => win.runCommand({ type: "find" }) },
-      { label: tr("Print…"), click: () => pageOf(tab.view)?.print() },
+      { label: tr("Print…"), click: () => print(ctx, tab) },
       { type: "separator" },
       { label: tr("Reader mode"), accelerator: `${mod}+Shift+R`, enabled: /^https?:/.test(wc.getURL()), click: () => ctx.reader.toggle(win) },
       { label: tr("Summarize this page"), enabled: /^https?:/.test(wc.getURL()), click: () => ctx.assist.runPage(win, tab, "summarize") },

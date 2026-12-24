@@ -410,6 +410,37 @@ describe("AgentRunner", () => {
     expect(win.sendCommand).toHaveBeenCalledWith({ type: "open-command-palette" });
   });
 
+  it("a stopped loop that ends late does not save over the run resumed meanwhile", async () => {
+    const { ctx } = fakeContext(mockController(), false);
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const slow: AgentModelProvider = {
+      kind: "anthropic-api",
+      model: "m",
+      async *streamTurn(req) {
+        if (req.messages.length > 1) await held;
+        yield { type: "tool_use", id: "t1", name: "page_snapshot", input: {} };
+        yield { type: "end", stopReason: "tool_use" };
+      },
+    };
+    const runner = new AgentRunner(ctx);
+    runner.setTestProvider(slow);
+    const win = fakeWindow();
+    runner.start(win, "look at the item");
+    await waitFor(() => runner.windowExtras(win).agentRun?.stepCount === 1);
+    const { id } = runner.windowExtras(win).agentRun!;
+    runner.stop(win);
+    // What a step's late capture saves once the person has pressed Stop.
+    store.commit({ ...store.get(id)!, status: "stopped", stopReason: "aborted" });
+    runner.setTestProvider(scripted([[{ type: "text", text: "All done." }]]).provider);
+    expect(runner.resume(win, id)).toEqual({ ok: true });
+    await waitFor(() => store.get(id)?.status === "done");
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(store.get(id)?.status).toBe("done");
+    expect(store.get(id)?.finalText).toBe("All done.");
+  });
+
   it("declines to resume a run that is still going", async () => {
     const controller = mockController();
     const { ctx, agents } = fakeContext(controller, false);

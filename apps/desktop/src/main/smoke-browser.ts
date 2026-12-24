@@ -257,11 +257,11 @@ export async function runBrowserSmoke(ctx: AppContext, h: SmokeHelpers): Promise
   check("blocked executable kept after confirmation", Boolean(kept) && fs.existsSync(path.join(dir, "setup.exe")), kept);
 
   const downloadsPage = win.createTab("corvus://downloads/");
-  await sleep(1500);
-  check(
-    "page corvus://downloads",
-    (await downloadsPage.view.webContents.executeJavaScript("document.querySelectorAll('.download-row').length")) >= 2,
-  );
+  let rows = 0;
+  for (const end = Date.now() + 15_000; rows < 2 && Date.now() < end; await sleep(100)) {
+    rows = (await downloadsPage.view.webContents.executeJavaScript("document.querySelectorAll('.download-row').length").catch(() => 0)) as number;
+  }
+  check("page corvus://downloads", rows >= 2, { rows });
   await capture("downloads", downloadsPage.view.webContents);
   win.closeTab(downloadsPage.id);
 

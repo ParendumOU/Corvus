@@ -423,8 +423,9 @@ export async function runTabCloseSmoke(ctx: AppContext, { win, check, capture }:
     // Out of sight it goes to sleep and loads again when shown; on screen it reloads by itself, once.
     const sleptAfterCrash = await until(() => Boolean(crashed.asleep) && !crashed.crashed && crashed.pendingUrl === at("crashed"));
     check("tab crash: a background tab whose page died sleeps instead of showing the recovery page", sleptAfterCrash, { crashed: crashed.crashed, pending: crashed.pendingUrl, page: crashed.view.webContents.getURL() });
-    const reloadedAfterCrash = await until(() => !crashedBack.crashed && crashedBack.view.webContents.getURL() === at("crashed-back") && !crashedBack.view.webContents.isLoading() && !crashedBack.view.webContents.isCrashed());
-    check("tab crash: the tab on screen reloads its page by itself", reloadedAfterCrash && crashedBack.crashReloadedAt !== undefined, { crashed: crashedBack.crashed, page: crashedBack.view.webContents.getURL() });
+    // Until its crash is reported the page still looks fine: only a reload that was asked for counts.
+    const reloadedAfterCrash = await until(() => crashedBack.crashReloadedAt !== undefined && !crashedBack.crashed && crashedBack.view.webContents.getURL() === at("crashed-back") && !crashedBack.view.webContents.isLoading() && !crashedBack.view.webContents.isCrashed());
+    check("tab crash: the tab on screen reloads its page by itself", reloadedAfterCrash, { crashed: crashedBack.crashed, reloadedAt: crashedBack.crashReloadedAt, page: crashedBack.view.webContents.getURL() });
     // Dying again soon after: the recovery page, not a reload loop.
     crashedBack.view.webContents.forcefullyCrashRenderer();
     // The recovery page loaded, not still on its way: the next crash must hit the recovery page itself.

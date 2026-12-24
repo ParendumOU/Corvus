@@ -11,6 +11,7 @@ import {
 import { forgetSiteApps, isAppAllowed, listSiteSettings, reviveExternalApps, setAppAllowed, type ExternalAppMap } from "../shared/external-apps";
 import { reviveZoomMap, setZoom, zoomFor, type ZoomMap } from "../shared/zoom";
 import { addNeverSave, noteLastLogin, reviveLastLogins, reviveNeverSave, type LastLogins } from "../shared/autofill-sites";
+import { reviveSiteDark, setSiteDark, siteDarkFor, type SiteDark, type SiteDarkMap } from "../shared/web-dark";
 import { JsonFile } from "./json-file";
 
 interface SiteSettingsFile {
@@ -23,6 +24,8 @@ interface SiteSettingsFile {
   neverSave: string[];
   /** Per site, the schemes of links it may open in another app without asking. */
   externalApps: ExternalAppMap;
+  /** Per host, dark mode for its pages: the person's choice and what it needs to look dark. */
+  dark: SiteDarkMap;
 }
 
 function revive(raw: unknown): SiteSettingsFile {
@@ -34,12 +37,13 @@ function revive(raw: unknown): SiteSettingsFile {
     lastLogins: reviveLastLogins(data.lastLogins),
     neverSave: reviveNeverSave(data.neverSave),
     externalApps: reviveExternalApps(data.externalApps),
+    dark: reviveSiteDark(data.dark),
   };
 }
 
 /**
  * Per-profile, per-site settings: remembered permission decisions, the apps a site may open without
- * asking, zoom levels and what the autofill remembers (the account filled last, the sites never to
+ * asking, zoom levels, dark mode and what the autofill remembers (the account filled last, the sites never to
  * offer saving on). Local to this device.
  */
 export class SiteSettingsStore {
@@ -47,7 +51,7 @@ export class SiteSettingsStore {
   private readonly listeners = new Set<() => void>();
 
   constructor(dir: string) {
-    this.file = JsonFile.load(path.join(dir, "site-settings.json"), () => ({ version: 1, permissions: {}, zoom: {}, lastLogins: {}, neverSave: [], externalApps: {} }), revive, 300);
+    this.file = JsonFile.load(path.join(dir, "site-settings.json"), () => ({ version: 1, permissions: {}, zoom: {}, lastLogins: {}, neverSave: [], externalApps: {}, dark: {} }), revive, 300);
   }
 
   onChange(listener: () => void): () => void {
@@ -107,6 +111,16 @@ export class SiteSettingsStore {
     const current = this.file.get();
     const zoom = setZoom(current.zoom, key, factor);
     if (JSON.stringify(zoom) !== JSON.stringify(current.zoom)) this.commit({ ...current, zoom }, false);
+  }
+
+  dark(key: string): SiteDark {
+    return siteDarkFor(this.file.get().dark, key);
+  }
+
+  setDark(key: string, patch: Parameters<typeof setSiteDark>[2]): void {
+    const current = this.file.get();
+    const dark = setSiteDark(current.dark, key, patch);
+    if (dark !== current.dark) this.commit({ ...current, dark }, false);
   }
 
   /** The id of a login of the account filled last on a site, if any. */

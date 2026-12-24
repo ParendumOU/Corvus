@@ -4,6 +4,7 @@
  * instead of the system's message box.
  */
 import type { TabId, UserActionBlock } from "@corvus/shared";
+import type { DialogFile } from "./dialog-files";
 
 export type DialogTone = "info" | "question" | "warning" | "danger";
 
@@ -19,6 +20,13 @@ export interface DialogField {
   required?: string;
   /** Typed text is hidden (a password), with a button to show it. */
   secret?: boolean;
+}
+
+/** What the person decides on, on a line of its own: who asks, which site it is for. */
+export interface DialogFact {
+  icon: "agent" | "site";
+  label: string;
+  value: string;
 }
 
 export interface DialogSpec {
@@ -44,6 +52,13 @@ export interface DialogSpec {
    * dialog with its index in `choice`, without pressing a button.
    */
   choices?: DialogChoice[];
+  /**
+   * Shown in the message's place, which then goes to what has no room for them (screen readers, the
+   * notification, the system's box). They stay in view while the rest scrolls.
+   */
+  facts?: DialogFact[];
+  /** Files listed one per row, with what is misleading in their names called out. */
+  files?: DialogFile[];
   /** A data: URL picture (an extension's icon). */
   icon?: string;
   /** The page that asks, shown so the person knows a page and not Corvus is asking. */
@@ -53,8 +68,13 @@ export interface DialogSpec {
    * person to do something in it).
    */
   bar?: boolean;
-  /** What a bar shows under its question (long text, steps, values to copy, a form); answered in `values`, one per form block. */
+  /** What an agent's request shows under its question (long text, steps, values to copy, a form); answered in `values`, one per form block. */
   blocks?: UserActionBlock[];
+  /**
+   * A bar with a lot to read, about `tabId`: it opens as a modal while that tab is the active one,
+   * and the person folds it back into its bar and opens it again without answering.
+   */
+  foldable?: boolean;
   /** The tab a bar is about: while another tab is active, the bar offers to go to it (without answering). */
   tabId?: TabId;
   /**
@@ -79,6 +99,10 @@ export interface DialogChoice {
 
 export interface DialogView extends DialogSpec {
   id: string;
+  /** A foldable question the person has had open. */
+  seen?: boolean;
+  /** An open foldable question may take the keyboard: the person opened it, or stopped typing elsewhere. */
+  takesKeyboard?: boolean;
 }
 
 export interface DialogAnswer {
@@ -89,6 +113,15 @@ export interface DialogAnswer {
   values?: string[];
   /** The ready answer picked (an index into `choices`), instead of a button. */
   choice?: number;
+}
+
+/** More than this does not read as one line in a bar. */
+const BAR_TEXT_MAX = 140;
+
+/** Whether an agent's request is too much for a bar: several lines, a long text, or anything besides the text. */
+export function needsRoom(message: string, blocks?: UserActionBlock[]): boolean {
+  const text = message.trim();
+  return Boolean(blocks?.length) || text.length > BAR_TEXT_MAX || /[\r\n\u2028\u2029]/.test(text);
 }
 
 export type FormBlock = Extract<UserActionBlock, { name: string }>;

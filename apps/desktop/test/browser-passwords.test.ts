@@ -41,7 +41,7 @@ function setup() {
 const { chromeMail, chromeShop, chromeAccount, firefoxForum } = FIXTURE_PASSWORDS;
 
 // Each test copies real databases: seconds on a busy machine.
-describe("passwords from other browsers", { timeout: 20_000 }, () => {
+describe("passwords from other browsers", { timeout: 90_000 }, () => {
   it("counts rows without decrypting, and the ones the browser protects", async () => {
     const { service } = setup();
     const scan = await service.scan();

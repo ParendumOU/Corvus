@@ -183,7 +183,7 @@ describe("extensions from other browsers", () => {
 });
 
 // Each test copies real databases: seconds on a busy machine.
-describe("BrowserImport", { timeout: 20_000 }, () => {
+describe("BrowserImport", { timeout: 90_000 }, () => {
   it("finds the browsers and profiles, counts them, and imports bookmarks and history into Corvus", async () => {
     const roots = writeBrowserFixtures(tempDir());
     const service = new BrowserImport();

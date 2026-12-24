@@ -7,6 +7,7 @@ import type { AnnotationService } from "./annotation-service";
 import type { AssistService } from "./assist-service";
 import type { TranslateService } from "./translate-service";
 import type { TabSleeper } from "./tab-sleeper";
+import type { WebDarkService } from "./web-dark-service";
 import type { AttentionNotifier } from "./attention";
 import type { BackgroundRender } from "./background-render";
 import type { AutofillService } from "./autofill-service";
@@ -129,6 +130,8 @@ export interface AppContext {
   crashReporter: CrashReporter;
   /** Puts background tabs to sleep and keeps per-tab memory figures. */
   tabSleeper: TabSleeper;
+  /** Dark mode for web pages (Settings > Appearance, and per site). */
+  webDark: WebDarkService;
   /** The agent tabs that keep painting while hidden (Settings > AI agents). */
   backgroundRender: BackgroundRender;
   /** Running on in the notification area once the last window closes (Settings > Startup and closing). */

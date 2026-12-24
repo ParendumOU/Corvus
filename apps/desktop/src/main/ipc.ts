@@ -139,6 +139,8 @@ function chromeHandlers(ctx: AppContext): Handlers<ChromeRpc, BrowserWindowCtl> 
       const value = ctx.dialogs.copyable(w, str(id, "dialog", 64), num(block, "block"));
       if (value !== null) clipboard.writeText(value);
     },
+    "dialog.fold": (w, id, folded) => ctx.dialogs.fold(w, str(id, "dialog", 64), folded === true),
+    "dialog.keyboard": (w, id, wanted) => ctx.dialogs.keyboard(w, str(id, "dialog", 64), wanted === true),
     "dialog.answer": (w, id, button, checked, value, values, choice) =>
       ctx.dialogs.answer(w, str(id, "dialog", 64), {
         button: num(button, "button"),
@@ -151,11 +153,14 @@ function chromeHandlers(ctx: AppContext): Handlers<ChromeRpc, BrowserWindowCtl> 
     "ui.bookmarkOverflowMenu": (w, from, x, y, icons) => showBookmarkOverflowMenu(ctx, w, num(from, "index"), num(x, "x"), num(y, "y"), menuIcons(icons)),
     "ui.bookmarkMenu": (w, id, x, y) => showBookmarkMenu(ctx, w, str(id, "bookmark"), num(x, "x"), num(y, "y")),
     "ui.focusContent": (w) => w.focusContent(),
-    "ui.keyboardElsewhere": (w) => {
+    "ui.keyboardElsewhere": async (w) => {
+      // A new tab page may have taken it by itself: the address bar keeps its text until that is known.
+      await w.strayFocusSettled();
       if (w.chrome.webContents.isFocused()) return false;
       const page = w.activeTab()?.view.webContents as WebContents | undefined;
       return Boolean(page && !page.isDestroyed() && page.isFocused()) || w.win.isFocused();
     },
+    "ui.omniboxReady": (w, request) => w.omniboxKeys.ready(request === null ? null : num(request, "request")),
     "tabs.create": (w, opts) => {
       const o = (opts ?? {}) as { url?: unknown; groupId?: unknown; background?: unknown };
       const url = optStr(o.url, "url") ?? "corvus://newtab/";

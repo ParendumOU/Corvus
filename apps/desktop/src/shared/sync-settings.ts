@@ -7,6 +7,7 @@ import type { Settings, SettingsPatch } from "./settings";
 
 export const SYNCED_SETTINGS = [
   "appearance.theme",
+  "appearance.webDarkMode",
   "appearance.showBookmarksBar",
   "appearance.tabLayout",
   "appearance.language",

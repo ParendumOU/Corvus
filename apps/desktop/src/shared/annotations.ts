@@ -20,6 +20,15 @@ export const ANNOTATION_COLOR_HEX: Record<AnnotationColor, string> = {
   orange: "#ffd4a3",
 };
 
+/** The same in a page shown dark, under its light text. */
+export const ANNOTATION_COLOR_DARK_HEX: Record<AnnotationColor, string> = {
+  yellow: "#7a6a00",
+  green: "#1f7a3a",
+  blue: "#2b6cb0",
+  pink: "#a83a6c",
+  orange: "#9a5600",
+};
+
 /** Caps keep the store bounded and local-first. */
 export const MAX_ANNOTATIONS = 2000;
 export const MAX_ANNOTATIONS_PER_PAGE = 200;

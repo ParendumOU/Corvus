@@ -223,6 +223,206 @@
   color: #fff;
 }
 
+/* A question with a lot to read: as wide as fits, never taller than the window, and only its body
+   scrolls. It stays below the tab strip, whose window controls and drag area lie over this layer. */
+.dialog-layer.wide {
+  padding: clamp(44px, 9vh, 88px) 12px clamp(8px, 4vh, 40px);
+}
+.wide .dialog-card {
+  display: flex;
+  flex-direction: column;
+  width: min(680px, 100%);
+  max-height: 100%;
+  -webkit-app-region: no-drag;
+}
+.wide .dialog-head,
+.wide .dialog-facts,
+.wide .dialog-files-summary,
+.wide .dialog-foot {
+  flex: none;
+}
+.wide .dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.wide .dialog-body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.wide .dialog-foot {
+  margin-top: 14px;
+}
+/* What the person decides on: who asks, and where it goes. */
+.dialog-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 8px;
+  margin: 14px 0 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.dialog-fact {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.dialog-fact svg {
+  grid-row: span 2;
+  color: var(--accent);
+}
+.dialog-fact dt {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.dialog-fact dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.dialog-files-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin: 14px 2px 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.dialog-files-summary strong {
+  font-weight: 600;
+  color: var(--text);
+}
+.dialog-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dialog-file {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 10px 12px;
+  /* Stacked accents of one name never draw over the next row. */
+  overflow: clip;
+}
+.dialog-file + .dialog-file {
+  border-top: 1px solid var(--border-soft);
+}
+.dialog-file-icon {
+  display: inline-flex;
+  padding-top: 1px;
+  color: var(--text-2);
+}
+.dialog-file-name,
+.dialog-file-folder {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.dialog-file-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.dialog-file-ext {
+  color: var(--accent);
+}
+.dialog-file-folder {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.dialog-file-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* A character nobody would see, as its code. */
+.dialog-unseen {
+  margin: 0 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--warning);
+  font-family: var(--mono);
+  font-size: 0.85em;
+  user-select: none;
+}
+.dialog-file-warning {
+  display: flex;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--warning);
+}
+.dialog-file-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+@media (max-width: 480px) {
+  .dialog-file {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .dialog-file-meta {
+    grid-column: 2;
+    flex-direction: row;
+    gap: 10px;
+  }
+}
+/* Short windows keep their height for the list. */
+@media (max-height: 480px) {
+  .wide .dialog-card {
+    padding: 10px 14px;
+  }
+  .wide .dialog-head {
+    align-items: center;
+  }
+  .wide .dialog-titles {
+    padding-top: 0;
+  }
+  .wide .dialog-glyph {
+    width: 24px;
+    height: 24px;
+  }
+  .dialog-facts {
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .dialog-fact {
+    padding: 3px 10px;
+  }
+  .dialog-fact dd {
+    font-size: 13px;
+  }
+  .dialog-files-summary {
+    margin: 6px 2px 4px;
+  }
+  .wide .dialog-foot {
+    margin-top: 8px;
+  }
+}
+
 .dialog-bar {
   display: flex;
   align-items: center;
@@ -245,8 +445,7 @@
 .dialog-bar-text strong {
   font-weight: 600;
 }
-.dialog-bar-detail,
-.dialog-bar-para {
+.dialog-bar-detail {
   color: var(--text-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -255,57 +454,148 @@
   height: 28px;
   flex: none;
 }
-/* Long requests scroll inside the bar: the page under it stays on screen. */
-.dialog-bar.has-blocks {
-  align-items: flex-start;
+/* A request folded into its bar: the start of it, on one line. */
+.dialog-bar-detail.folded {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.dialog-bar.has-blocks .dialog-bar-text {
-  gap: 8px;
-  max-height: 320px;
-  overflow-y: auto;
-  padding-right: 4px;
+@media (max-width: 620px) {
+  .dialog-bar.request {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .dialog-bar.request .dialog-bar-text {
+    flex: 1 1 calc(100% - 36px);
+  }
 }
-.dialog-bar-para,
-.dialog-bar-steps {
-  margin: 0;
+
+/* What an AI agent asks for at length (RequestDialog.tsx), in the wide card. */
+.dialog-minimize {
+  flex: none;
+  margin-left: auto;
 }
-.dialog-bar-steps {
-  padding-left: 20px;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-.dialog-bar-copy {
+.request-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 16px;
+  padding: 14px 16px 16px;
+  font-size: 13.5px;
+  line-height: 1.55;
 }
-.dialog-bar-copy-row {
+.request-text {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  flex-direction: column;
+  gap: 10px;
 }
-.dialog-bar-copy code {
-  flex: 1;
-  min-width: 0;
-  max-height: 96px;
-  overflow-y: auto;
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-2);
-  color: var(--text);
+.request-text p,
+.request-steps li > span,
+.request-copy code {
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  tab-size: 4;
   user-select: text;
 }
-.dialog-bar .dialog-field {
+.request-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   margin: 0;
-  max-width: 520px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
 }
-.dialog-bar textarea.input {
-  height: auto;
-  resize: vertical;
+.request-steps li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  counter-increment: step;
+}
+.request-steps li::before {
+  content: counter(step);
+  min-width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 22px;
+  text-align: center;
+}
+.request-copy-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.request-copy-head .dialog-field-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.request-copy-head .btn {
+  flex: none;
+}
+.request-copy code {
+  display: block;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.request-body .dialog-field {
+  margin: 0;
+}
+.request-body .dialog-field-label {
+  overflow-wrap: anywhere;
+}
+.request-body .dialog-check {
+  align-items: flex-start;
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.request-body .dialog-check span {
+  min-width: 0;
+}
+.request-body textarea.input {
   font: inherit;
+}
+/* The agent names these buttons: long names wrap, and many of them leave room to read. */
+.request-card .dialog-buttons {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.request-card .dialog-buttons .btn {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wide .request-card {
+  overflow-y: auto;
+}
+.wide .request-card .dialog-body {
+  min-height: 88px;
+  margin-top: 12px;
+}
+/* It has the focus from the start: a quieter ring than on a list reached with Tab. */
+.wide .request-card .dialog-body:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+@media (max-height: 480px) {
+  .wide .request-card .dialog-body {
+    margin-top: 6px;
+  }
 }
 
 @keyframes dialog-fade {

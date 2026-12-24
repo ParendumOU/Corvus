@@ -6,6 +6,7 @@ import type { LockKind } from "../../shared/profile-lock";
 import type { ConnectionTestResult, EngineInfo, LocalServerInfo, McpStatus, UpdateStatus } from "../../shared/ipc";
 import type { AccessLevel, ClaudeAccountMode, HomePage, SecretKey, SettingsPatch, SettingsView, TabLayout, ThemeSource, UiLanguageSetting, UpdateChannel } from "../../shared/settings";
 import { resolveMcpAccessLevel, resolveUiLanguage } from "../../shared/settings";
+import type { WebDarkMode } from "../../shared/web-dark";
 import { AGENT_RENDER_CAP } from "../../shared/background-tabs";
 import { DICTATION_PRESETS, dictationReady, type DictationPreset } from "../../shared/dictation";
 import { errorMessage, internalApi } from "../common/api";
@@ -232,6 +233,17 @@ function AppearanceSection({ view, update }: { view: SettingsView; update: (p: S
             ["dark", t("Dark")],
           ]}
           onChange={(theme) => update({ appearance: { theme } })}
+        />
+      </Row>
+      <Row label={t("Dark mode for web pages")} hint={t("Uses each site's own dark theme, or darkens the page when it has none. To change one site, click the icon next to its address.")}>
+        <Segmented<WebDarkMode>
+          value={a.webDarkMode}
+          options={[
+            ["off", t("Off")],
+            ["theme", t("Follow Corvus's theme")],
+            ["on", t("Always on")],
+          ]}
+          onChange={(webDarkMode) => update({ appearance: { webDarkMode } })}
         />
       </Row>
       <Row label={t("Language")} hint={t("Language of Corvus's settings and page menu. System follows your operating system.")}>

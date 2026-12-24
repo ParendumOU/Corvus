@@ -14,5 +14,7 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",
+    // A validation runs next to the smokes and other containers: tests that write databases take ten times as long there.
+    testTimeout: 30_000,
   },
 });

@@ -54,6 +54,8 @@ const SHOT_WIDTH = 360;
 
 interface Run {
   id: string;
+  /** How many times the run had been resumed when this loop took it on (see persist). */
+  resumed: number;
   task: string;
   status: AgentRunView["status"];
   steps: AgentRunStep[];
@@ -152,6 +154,8 @@ export class AgentRunner {
   private readonly others = new WeakMap<BrowserWindowCtl, Run[]>();
   /** Embedded (Assist) runs by id, while they are live. */
   private readonly embedded = new Map<string, Run>();
+  /** Times each run was resumed since Corvus started: only its latest loop saves it. */
+  private readonly resumes = new Map<string, number>();
   private testProvider: AgentModelProvider | null | undefined;
 
   constructor(private readonly ctx: AppContext) {}
@@ -358,6 +362,7 @@ export class AgentRunner {
       takenOver: false,
       handBack: null,
       handedBack: false,
+      resumed: 0,
     };
   }
 
@@ -478,7 +483,9 @@ export class AgentRunner {
       tools: wf.tools,
       wf: wf.state,
       transcript: new TranscriptBuilder(messages),
+      resumed: (this.resumes.get(stored.id) ?? 0) + 1,
     };
+    this.resumes.set(stored.id, run.resumed);
     this.runs.set(win, run);
     win.sendCommand({ type: "open-command-palette" });
     win.pushState();
@@ -620,6 +627,8 @@ export class AgentRunner {
   }
 
   private persist(win: BrowserWindowCtl, run: Run, notify: boolean): void {
+    // Stopped and resumed at once: the stopped loop is still ending and must not save over the new one.
+    if (run.resumed !== (this.resumes.get(run.id) ?? 0)) return;
     const store = win.profile.agentRuns;
     const stored = toStored(run);
     if (notify) store.commit(stored);

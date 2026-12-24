@@ -1,7 +1,7 @@
 // Preload attached to every tab. It exposes window.corvusInternal only on corvus:// pages, so
 // regular web content never sees an IPC surface. The main process re-validates every call.
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
-import { ANNOTATION_COLORS, ANNOTATION_COLOR_HEX, MAX_QUOTE_CHARS, buildAnchor, locateAnchor, type AnnotationColor } from "../shared/annotations";
+import { ANNOTATION_COLORS, ANNOTATION_COLOR_DARK_HEX, ANNOTATION_COLOR_HEX, MAX_QUOTE_CHARS, buildAnchor, locateAnchor, type AnnotationColor } from "../shared/annotations";
 import { ANNOTATION_AGENT_CHANNEL, ANNOTATION_APPLY_CHANNEL, ANNOTATION_CREATE_CHANNEL, ANNOTATION_DELETE_CHANNEL, ANNOTATION_UPDATE_CHANNEL, type AnnotationApplyMessage, type AnnotationLabels } from "../shared/annotations-ipc";
 import { AUTOFILL_ADDRESS_CAPTURE_CHANNEL, AUTOFILL_CAPTURE_CHANNEL, AUTOFILL_CARD_CAPTURE_CHANNEL, AUTOFILL_DROPDOWN_CHANNEL, AUTOFILL_DROPDOWN_DONE_CHANNEL, AUTOFILL_FIELD_CHANNEL, AUTOFILL_IDENTIFIER_CHANNEL, type AutofillFieldKind } from "../shared/credentials-ipc";
 import { identifierFieldFacts, isIdentifierFacts } from "../shared/identifier-field";
@@ -33,6 +33,7 @@ import { INTERNAL_EVENT, INTERNAL_RPC, type InternalBridge, type InternalEvent }
 import { PAGE_PROMPT_CHANNEL } from "../shared/dialog";
 import { MEDIA_HOLD_CHANNEL, MEDIA_RELEASE_CHANNEL, holdMediaInPage } from "../shared/media-hold";
 import { PAGE_COMMAND_CHANNEL, commandForInput, isPageFirst } from "../shared/shortcuts";
+import { installWebDark, onWebDark } from "./web-dark";
 
 // The preload is type-checked with the Node project (no DOM lib); declare the globals it reads.
 declare const location: { protocol: string; origin: string; pathname: string };
@@ -132,6 +133,8 @@ const isAddressField = (el: any): boolean => {
 const usableField = (el: any): boolean => Boolean(el) && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && !el.disabled && !el.readOnly;
 
 const isWeb = location.protocol === "https:" || location.protocol === "http:";
+
+installWebDark();
 // A web page with an origin of its own: never a sandboxed one (its origin is opaque, "null"), where
 // nothing is offered or filled. (Electron runs no tab preload in about:blank or srcdoc frames.)
 const webOrigin = /^https?:\/\//.test(location.origin);
@@ -953,20 +956,23 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
   // ---- UI host (shadow DOM, immune to and invisible to the page) ----
   const host = d.createElement("div");
   host.setAttribute(UI_ATTR, "");
-  host.style.cssText = "all:initial;position:fixed;z-index:2147483647;top:0;left:0";
+  // It has dark colours of its own: dark mode for web pages leaves it (and its colour swatches) alone.
+  host.style.cssText = "all:initial;color-scheme:only light;position:fixed;z-index:2147483647;top:0;left:0";
   const shadow = host.attachShadow({ mode: "closed" });
   // Constructed style sheets: a page's Content-Security-Policy (style-src 'self') blocks a <style>
   // element added to it, which left the toolbar unstyled, but not these.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const adopt = (root: any, css: string): void => {
+  const adopt = (root: any, css: string): ((next: string) => void) => {
     try {
       const sheet = new w.CSSStyleSheet();
       sheet.replaceSync(css);
       root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+      return (next) => sheet.replaceSync(next);
     } catch {
       const style = d.createElement("style");
       style.textContent = css;
       (root === d ? d.head || d.documentElement : root).appendChild(style);
+      return (next) => void (style.textContent = next);
     }
   };
   adopt(
@@ -1186,7 +1192,10 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
   const ensureStyle = (): void => {
     if (highlightStyled) return;
     highlightStyled = true;
-    adopt(d, ANNOTATION_COLORS.map((c) => `::highlight(corvus-anno-${c}){background-color:${ANNOTATION_COLOR_HEX[c]};color:inherit}`).join(""));
+    const rules = (dark: boolean): string =>
+      ANNOTATION_COLORS.map((c) => `::highlight(corvus-anno-${c}){background-color:${(dark ? ANNOTATION_COLOR_DARK_HEX : ANNOTATION_COLOR_HEX)[c]};color:${dark ? "#fff" : "inherit"}}`).join("");
+    const restyle = adopt(d, rules(false));
+    onWebDark((dark) => restyle(rules(dark)));
   };
 
   const render = (msg: AnnotationApplyMessage): void => {

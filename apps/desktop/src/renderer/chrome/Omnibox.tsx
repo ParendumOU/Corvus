@@ -1,7 +1,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
+import type { TabId } from "@corvus/shared";
 import type { CredentialMatch } from "../../shared/credentials";
 import type { AutofillBarState } from "../../shared/credentials-ipc";
-import { GROUP_COLOR_HEX, type TabView } from "../../shared/ipc";
+import { GROUP_COLOR_HEX, type ChromeCommand, type TabView } from "../../shared/ipc";
 import { isNewTabUrl } from "../../shared/internal-urls";
 import { displayUrl, sanitizePastedText, searchQueryOf } from "../../shared/omnibox";
 import { keepCompletion, withoutInline, type Suggestion } from "../../shared/suggest";
@@ -15,8 +17,10 @@ import { SaveAddressPrompt } from "./SaveAddress";
 import { AutofillPanel } from "./AutofillPanel";
 
 import { t, uiLanguage } from "../common/i18n";
+export type OmniboxFocusRequest = Omit<Extract<ChromeCommand, { type: "focus-omnibox" }>, "type">;
+
 export interface OmniboxHandle {
-  focus(selectAll: boolean): void;
+  focus(request: OmniboxFocusRequest): void;
   close(): void;
 }
 
@@ -151,8 +155,13 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
     // Inline autocomplete in the field: the text the person typed and the address filled in after it
     // (selected, so the next key replaces it), like Chrome.
     const completion = useRef<{ typed: string; fill: string } | null>(null);
-    // Selection to set once React has put a filled-in value in the field.
-    const selection = useRef<[number, number] | null>(null);
+    // Selection to set once React has put this value in the field. Any edit of the person's drops it.
+    const selection = useRef<{ value: string; start: number; end: number } | null>(null);
+    // Typed text whose field lost the keyboard with the window or to a page that took it by itself:
+    // the edit goes on when the keyboard comes back.
+    const away = useRef(false);
+    // The new tab page being typed for, until its state arrives.
+    const openedTab = useRef<TabId | null>(null);
     const url = tab?.url ?? "";
     const open = focused && suggestions.length > 0;
     const showAutofill = Boolean(tab) && !focused && (autofill.available || autofill.canSave || autofill.addressSave !== null || autofill.cardSave !== null);
@@ -196,12 +205,31 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
       if (!focused) setValue(displayUrl(url));
     }, [url, focused]);
 
-    // Focused for a tab that just became active (Ctrl+T focuses before the new tab's state arrives):
-    // show that tab's value unless the user already started typing.
+    /** Shows `text` with this part of it selected, whether or not the field holds it yet. */
+    const show = (text: string, start: number, end: number): void => {
+      const input = inputRef.current;
+      selection.current = null;
+      // React would put back a value it already has (typing along a completion) without a render to set the selection in.
+      if (input && value === text && input.value !== text) input.value = text;
+      if (input?.value !== text) selection.current = { value: text, start, end };
+      else if (document.activeElement === input) input.setSelectionRange(start, end);
+      setValue(text);
+    };
+
+    /** Shows an address to edit, all of it selected: nothing is typed yet. */
+    const beginEdit = (text: string): void => {
+      typed.current = false;
+      away.current = false;
+      completion.current = null;
+      // What it shows until then is not to be typed into.
+      selectIfFocused(inputRef.current);
+      show(text, 0, text.length);
+    };
+
+    // Focused for a tab that just became active: show that tab's value unless the user already started typing.
     useEffect(() => {
-      if (!focused || typed.current) return;
-      setValue(editValue(url));
-      requestAnimationFrame(() => selectIfFocused(inputRef.current));
+      openedTab.current = null;
+      if (focused && !typed.current) beginEdit(editValue(url));
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tab?.id]);
 
@@ -211,9 +239,9 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
     useLayoutEffect(() => {
       const range = selection.current;
       const input = inputRef.current;
-      if (!range || !input) return;
+      if (!range || input?.value !== range.value) return;
       selection.current = null;
-      if (document.activeElement === input) input.setSelectionRange(range[0], range[1]);
+      if (document.activeElement === input) input.setSelectionRange(range.start, range.end);
     });
 
     const reset = (): void => {
@@ -223,16 +251,25 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
       setSelected(0);
     };
 
+    const endEdit = (): void => {
+      typed.current = false;
+      away.current = false;
+      openedTab.current = null;
+      selection.current = null;
+      setFocused(false);
+      reset();
+    };
+
     /** Shows the typed text with `fill` (the address it completes to) filled in after it and selected, or just the text. */
     const fillIn = (text: string, fill: string | null): void => {
       completion.current = fill ? { typed: text, fill } : null;
-      selection.current = [text.length, (fill ?? text).length];
-      setValue(fill ?? text);
+      show(fill ?? text, text.length, (fill ?? text).length);
     };
 
     /** Shows edited text with no completion filled in. */
     const edit = (text: string): void => {
       completion.current = null;
+      selection.current = null;
       setValue(text);
       // Until the new suggestions arrive, Enter goes where the text says, not to the page no longer filled in.
       if (suggestions[0]?.inline !== undefined) setSuggestions(withoutInline(suggestions));
@@ -251,7 +288,8 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
       const field = input.value;
       const untouched = input.selectionStart === text.length && input.selectionEnd === field.length && (field === text || (shown?.typed === text && field === shown.fill));
       if (untouched) {
-        fillIn(text, rest === undefined ? null : text + rest);
+        // With nothing to fill in or take away, the caret (and an IME composing there) is left alone.
+        if (rest !== undefined || field !== text) fillIn(text, rest === undefined ? null : text + rest);
         return list;
       }
       // The person took the completion (Right, End): the page stays first while the field shows its address.
@@ -259,14 +297,19 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
     };
 
     useImperativeHandle(ref, () => ({
-      focus(selectAll: boolean) {
+      focus({ selectAll, newTab }: OmniboxFocusRequest) {
         const input = inputRef.current;
         if (!input) return;
         input.focus();
-        if (selectAll) input.select();
+        if (newTab !== undefined) {
+          reset();
+          openedTab.current = newTab === tab?.id ? null : newTab;
+          beginEdit("");
+        } else if (selectAll) input.select();
+        else if (typed.current) updateSuggestions(completion.current?.typed ?? input.value, completion.current !== null);
       },
       close() {
-        reset();
+        endEdit();
         setAutofillOpen(false);
         inputRef.current?.blur();
       },
@@ -280,14 +323,18 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
       }
       void api.call("omnibox.suggest", text, inline).then((list) => {
         if (id !== request.current) return;
-        setSuggestions(applyInline(text, list));
-        setSelected(0);
+        // At once: a key pressed between the answer and a later render would land before the caret it sets.
+        flushSync(() => {
+          setSuggestions(applyInline(text, list));
+          setSelected(0);
+        });
       });
     };
 
     const commit = (target: string): void => {
-      if (!tab || !target.trim()) return;
-      void api.call("tabs.navigate", tab.id, target);
+      const id = openedTab.current ?? tab?.id;
+      if (!id || !target.trim()) return;
+      void api.call("tabs.navigate", id, target);
       reset();
       inputRef.current?.blur();
     };
@@ -334,24 +381,37 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
             spellCheck={false}
             placeholder={t("Ask Corvus AI or type a URL")}
             onFocus={(e) => {
-              typed.current = false;
               setFocused(true);
-              const v = editValue(url);
-              setValue(v);
+              if (away.current) {
+                away.current = false;
+                return;
+              }
+              beginEdit(editValue(url));
+              // A click puts the caret where it landed after this event: selected again once it did.
               const input = e.target;
-              requestAnimationFrame(() => selectIfFocused(input));
+              requestAnimationFrame(() => {
+                if (!typed.current) selectIfFocused(input);
+              });
             }}
             onBlur={(e) => {
-              setFocused(false);
-              reset();
+              const input = e.currentTarget;
+              const kept = document.activeElement === input;
+              if (kept && typed.current) {
+                // The text stays while it is not known to be over: suggestions close, the caret and what is filled in do not move.
+                away.current = true;
+                request.current++;
+                setSuggestions([]);
+                setSelected(0);
+              } else endEdit();
               // Corvus's UI lost the keyboard with the caret still here. When the page (or another part of
               // this window) took it, let go of the caret, as Chrome's address bar does: Chromium would
               // put it back here on the next click anywhere in Corvus's UI, and the address bar would
               // take that click (the key button's panel, the star...). Switching to another app keeps it.
-              const input = e.currentTarget;
-              if (document.activeElement !== input) return;
+              if (!kept) return;
               void api.call("ui.keyboardElsewhere").then((elsewhere) => {
-                if (elsewhere && document.activeElement === input && !document.hasFocus()) input.blur();
+                if (!elsewhere || document.activeElement !== input || document.hasFocus()) return;
+                endEdit();
+                input.blur();
               });
             }}
             onChange={(e) => {
@@ -376,8 +436,8 @@ export const Omnibox = forwardRef<OmniboxHandle, OmniboxProps>(
               const input = e.currentTarget;
               const start = input.selectionStart ?? value.length;
               const text = value.slice(0, start) + clean + value.slice(input.selectionEnd ?? start);
-              selection.current = [start + clean.length, start + clean.length];
               edit(text);
+              show(text, start + clean.length, start + clean.length);
               updateSuggestions(text, false);
             }}
             onKeyDown={onKeyDown}

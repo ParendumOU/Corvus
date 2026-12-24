@@ -1,4 +1,4 @@
-import { BaseWindow, View, WebContentsView, nativeTheme, screen, type BrowserWindow, type Input, type WebContents } from "electron";
+import { BaseWindow, View, WebContentsView, nativeTheme, screen, webContents, type BrowserWindow, type Input, type WebContents } from "electron";
 import type { GroupColor, GroupId, Tab, TabGroup, TabId } from "@corvus/shared";
 import { hostFromUrl, isYouTubeHost } from "../shared/adblock";
 import { AGENT_INPUT_GRACE_MS } from "../shared/agent-tab-autofill";
@@ -8,7 +8,7 @@ import { certBlockReason, certErrorCode, certErrorKind, certHost, isCertNetError
 import { isNoResponseError } from "../shared/net-errors";
 import { downloadTabStep, downloadedByAgent, hasOwnPage } from "../shared/download-trust";
 import { keepsFavicon, pickFavicon } from "../shared/favicon";
-import { RedirectChain, bookmarkPageKeys, isPersonInput } from "../shared/favicon-redirects";
+import { RedirectChain, bookmarkPageKeys, isKeyInput, isPersonInput } from "../shared/favicon-redirects";
 import { holdsMedia, newTabPaint, openAllPlan, paintedScript, type PaintReason } from "../shared/background-tabs";
 import { MEDIA_RELEASE_CHANNEL } from "../shared/media-hold";
 import { EDITED_PAGE_SCRIPT, mayReloadCrashedPage, pageCanComeBack, type SleepCandidate } from "../shared/tab-sleep";
@@ -41,6 +41,7 @@ import { addressSite } from "../shared/suggest";
 import { siteSearchUrl } from "../shared/site-search";
 import { linkKind } from "../shared/external-apps";
 import { pageBaseColor } from "../shared/page-base";
+import type { SiteDarkChoice } from "../shared/web-dark";
 import { homePageUrl } from "../shared/settings";
 import { commandForInput, isPageFirst, pageCommand, type BrowserCommand } from "../shared/shortcuts";
 import { isViewSourceUrl, viewSourceUrl } from "../shared/view-source";
@@ -83,6 +84,7 @@ import type { CertProblem } from "./cert-errors";
 import { chromeBandHeight } from "./chrome-layout";
 import type { AppContext } from "./context";
 import { showPageContextMenu } from "./menus";
+import { OmniboxKeys, keyEvents } from "./omnibox-keys";
 import { paths } from "./paths";
 import { attachUiContextMenu } from "./ui-context-menu";
 import { SplitSession } from "./split-view";
@@ -126,7 +128,7 @@ const SIDEBAR_COLLAPSED_WIDTH = 52;
 /** Isolated world that checks whether a page has typed text before its tab sleeps. */
 const SLEEP_CHECK_WORLD_ID = 1999;
 /** Input in a tab this soon after an agent acted on it may be the agent's own (see BrowserWindowCtl.downloadByAgent). */
-/** How long after a new tab page took focus by itself its click or key would have arrived (see onTabFocus). */
+/** How long after a new tab page took focus by itself its click would have arrived (see onTabFocus). */
 const STRAY_FOCUS_CHECK_MS = 60;
 /** Isolated world that waits for a hidden page to paint before it is captured. */
 const PAINT_WORLD_ID = 2003;
@@ -186,8 +188,8 @@ export interface TabRuntime {
   typedSite?: string;
   /** The person's last click or key press in it, not counting input while an agent acts (epoch ms). */
   personInputAt?: number;
-  /** Its last click or key press, whoever made it (epoch ms): focus it took without one was not asked for. */
-  inputAt?: number;
+  /** Its last click or touch, whoever made it (epoch ms): focus it took without one was not asked for. */
+  pressedAt?: number;
   /** The personInputAt that last opened a PDF in a new tab next to it: each input opens one at most. */
   pdfBesideInputAt?: number;
   /** The last time an agent acted on it (epoch ms). */
@@ -310,7 +312,16 @@ export class BrowserWindowCtl {
   private sidePanel: DockedPanel | null = null;
   /** Where keyboard focus belongs: the chrome UI or a shown tab (restored after a stray grab). */
   private lastFocused: WebContents | null = null;
+  /** The person's last key in the page or in Corvus's UI. */
+  private keyAt = 0;
   private focusRestoreQueued = false;
+  /** The new tab page that took the keyboard from the address bar, until it is known whether by a click (see onTabFocus). */
+  private strayFocus: { tabId: TabId; at: number; settled: Promise<void> } | null = null;
+  /** Keys typed before the address bar has the caret. */
+  readonly omniboxKeys = new OmniboxKeys(
+    (event) => !this.disposed && !this.chrome.webContents.isDestroyed() && this.chrome.webContents.sendInputEvent(event),
+    () => this.disposed || this.chromeReady,
+  );
   /** Focus was asked for while the window was in the background (see giveKeyboard). */
   private focusOnReturn = false;
   /** The window has had the system's focus at least once. */
@@ -592,6 +603,7 @@ export class BrowserWindowCtl {
   private enterLock(): void {
     if (this.lockScreen) return;
     this.lockScreen = true;
+    this.omniboxKeys.drop();
     this.htmlFullscreen = false;
     if (this.win.isFullScreen()) this.win.setFullScreen(false);
     for (const tab of [...this.tabs.values()]) {
@@ -685,9 +697,19 @@ export class BrowserWindowCtl {
     this.pushState();
   }
 
-  /** Base painted behind the tab's page: white for web content, the theme color for Corvus pages. */
+  /** Base painted behind the tab's page: white for web content (dark in dark mode for web pages), the theme color for Corvus pages. */
   private applyPageBase(tab: TabRuntime, url: string): void {
-    tab.view.setBackgroundColor(pageBaseColor(url, nativeTheme.shouldUseDarkColors));
+    tab.view.setBackgroundColor(this.pageBase(url));
+  }
+
+  private pageBase(url: string): string {
+    return pageBaseColor(url, nativeTheme.shouldUseDarkColors, this.ctx.webDark.isDark(this.profile, this.isPrivate, url));
+  }
+
+  /** The base of a tab whose dark mode changed. */
+  rebase(wc: WebContents): void {
+    const tab = this.tabByWebContents(wc);
+    if (tab) this.applyPageBase(tab, pageUrl(tab));
   }
 
   setChromeHeight(height: number): void {
@@ -738,13 +760,14 @@ export class BrowserWindowCtl {
         this.profile.extensions.selectTab(next.view.webContents);
         // A new tab page puts the caret in the omnibox, like Chrome; any other page gets the keyboard.
         if (focusContent) {
-          if (isNewTabUrl(next.url)) this.focusOmnibox();
+          if (isNewTabUrl(next.url)) this.focusOmnibox(true, next.id);
           else this.focusWebContents(next.view.webContents);
         }
       }
       this.activeShown = activeId;
     }
     this.layout();
+    this.ctx.dialogs.tabShown(this);
   }
 
   /**
@@ -1034,9 +1057,11 @@ export class BrowserWindowCtl {
     }
   }
 
-  focusOmnibox(selectAll = true): void {
+  /** Puts the caret in the address bar; `newTab`: for this new tab page, just shown. */
+  focusOmnibox(selectAll = true, newTab?: TabId): void {
     this.focusWebContents(this.chrome.webContents);
-    this.sendCommand({ type: "focus-omnibox", selectAll });
+    const request = this.lockScreen ? undefined : this.omniboxKeys.hold();
+    this.sendCommand({ type: "focus-omnibox", selectAll, ...(newTab ? { newTab } : {}), ...(request !== undefined ? { request } : {}) });
   }
 
   focusContent(): void {
@@ -1054,8 +1079,19 @@ export class BrowserWindowCtl {
     this.focusWebContents(this.chrome.webContents);
   }
 
+  /**
+   * Whether something that opened by itself may take the keyboard: no key for `ms`, no page in full
+   * screen over it, and the person is not in another part of the window (Assist, a side panel).
+   */
+  keyboardIdle(ms: number): boolean {
+    if (this.htmlFullscreen || Date.now() - this.keyAt < ms) return false;
+    const holder = this.win.isFocused() ? webContents.getFocusedWebContents() : null;
+    return !holder || holder === this.chrome.webContents || holder === pageOf(this.activeTab()?.view);
+  }
+
   private focusWebContents(wc: WebContents | null): void {
     if (!wc || wc.isDestroyed()) return;
+    if (wc !== this.chrome.webContents) this.omniboxKeys.drop();
     this.lastFocused = wc;
     this.giveKeyboard(wc);
   }
@@ -1114,24 +1150,45 @@ export class BrowserWindowCtl {
       });
       return;
     }
-    // A new tab page takes the keyboard from the address bar only with the person's click or key in
-    // it. A new window activating late on a busy computer hands focus to its page by itself: the
-    // address bar takes it back. A click focuses the page and reaches it as input in the same native
-    // dispatch, so a moment later tells them apart.
+    // A new tab page takes the keyboard from the address bar only with the person's click in it. A
+    // new window activating late on a busy computer hands focus to its page by itself: the address
+    // bar takes it back, at once if a key arrives (see takeStrayKey: it was being typed there). A
+    // click focuses the page and reaches it as input in the same native dispatch, so a moment later
+    // tells them apart.
     if (isNewTabUrl(tab.url) && this.lastFocused === this.chrome.webContents) {
-      const focusedAt = Date.now();
-      setTimeout(() => {
-        if (this.disposed || !this.tabs.has(tab.id) || this.lastFocused !== this.chrome.webContents) return;
-        if ((tab.inputAt ?? 0) >= focusedAt) this.acceptTabFocus(tab);
-        // The address bar let go of its caret when the page took the keyboard: it takes both back.
-        else if (tab.view.webContents.isFocused()) this.focusOmnibox(false);
-      }, STRAY_FOCUS_CHECK_MS);
+      const at = Date.now();
+      const settled = new Promise<void>((resolve) => {
+        setTimeout(() => {
+          if (this.strayFocus?.at === at) this.strayFocus = null;
+          if (!this.disposed && this.tabs.has(tab.id) && this.lastFocused === this.chrome.webContents) {
+            if ((tab.pressedAt ?? 0) >= at) this.acceptTabFocus(tab);
+            else if (tab.view.webContents.isFocused()) this.focusOmnibox(false);
+          }
+          resolve();
+        }, STRAY_FOCUS_CHECK_MS);
+      });
+      this.strayFocus = { tabId: tab.id, at, settled };
       return;
     }
     this.acceptTabFocus(tab);
   }
 
+  /** Resolves once it is known whether a new tab page that took the keyboard keeps it. */
+  strayFocusSettled(): Promise<void> {
+    return this.strayFocus?.settled ?? Promise.resolve();
+  }
+
+  /** A key that reached a new tab page which took the keyboard by itself: it goes to the address bar, which takes the keyboard back. */
+  private takeStrayKey(tab: TabRuntime, input: Input): boolean {
+    const stray = this.strayFocus;
+    if (!stray || stray.tabId !== tab.id || (tab.pressedAt ?? 0) >= stray.at || !keyEvents(input, process.platform)) return false;
+    this.strayFocus = null;
+    this.focusOmnibox(false);
+    return this.omniboxKeys.take(input);
+  }
+
   private acceptTabFocus(tab: TabRuntime): void {
+    this.omniboxKeys.drop();
     this.lastFocused = tab.view.webContents;
     // Clicking the non-focused pane of a split makes it the active tab (omnibox/keyboard target).
     if (this.splitSession && tab.id !== this.strip.activeId) this.focusSplitPane(tab.id);
@@ -1233,7 +1290,15 @@ export class BrowserWindowCtl {
       },
     });
     view.setVisible(false);
-    view.setBackgroundColor(pageBaseColor(url, nativeTheme.shouldUseDarkColors));
+    view.setBackgroundColor(this.pageBase(url));
+    const wc = view.webContents;
+    this.ctx.webDark.watch(wc, {
+      profile: this.profile,
+      isPrivate: this.isPrivate,
+      // Its tab may have moved to another window since.
+      rebase: () => this.ctx.windows.byTabWebContents(wc)?.window.rebase(wc),
+      ...(windowOpen ? { loading: url } : {}),
+    });
     this.win.contentView.addChildView(view, 0);
     return view;
   }
@@ -1345,7 +1410,7 @@ export class BrowserWindowCtl {
         redirects.interrupt();
         // So is a download it starts, unless an agent is acting (its own input looks the same).
         const now = Date.now();
-        tab.inputAt = now;
+        if (!isKeyInput(input.type)) tab.pressedAt = now;
         if (!this.ctx.agents.acting() && now - (tab.agentActedAt ?? 0) > AGENT_INPUT_GRACE_MS) tab.personInputAt = now;
         if (now - (tab.agentInputAt ?? 0) > AGENT_INPUT_GRACE_MS) tab.ownInputAt = now;
       }
@@ -1524,7 +1589,7 @@ export class BrowserWindowCtl {
       };
       push();
     });
-    on("before-input-event", (event, input) => this.onInput(event, input, true));
+    on("before-input-event", (event, input) => this.onInput(event, input, tab));
     on("context-menu", (_e, params) => showPageContextMenu(this.ctx, this, tab, params, this.chromeHeight));
 
     // A PDF a page leads to (a link, a redirect after one) opens in the viewer. In a new tab next to
@@ -1606,7 +1671,7 @@ export class BrowserWindowCtl {
           action: "allow",
           overrideBrowserWindowOptions: {
             autoHideMenuBar: true,
-            backgroundColor: pageBaseColor(url, nativeTheme.shouldUseDarkColors),
+            backgroundColor: this.pageBase(url),
             webPreferences: { session: wc.session, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, ...this.siteFeatures() },
           },
         };
@@ -1619,6 +1684,7 @@ export class BrowserWindowCtl {
       this.popups.add(popup);
       popup.once("closed", () => this.popups.delete(popup));
       const pw = popup.webContents;
+      this.ctx.webDark.watch(pw, { profile: this.profile, isPrivate: this.isPrivate, rebase: () => popup.setBackgroundColor(this.pageBase(pw.getURL())), loading: details.url });
       followSignInUserAgent(pw, this.profile.userAgents);
       const ua = userAgentFor(details.url, this.profile.userAgents);
       if (currentUserAgent(pw, this.profile.userAgents) !== ua && !details.postBody) {
@@ -2765,17 +2831,22 @@ export class BrowserWindowCtl {
   // ---------------------------------------------------------------- commands
 
   /** `page`: a key press in a tab's page, which gets page-first shortcuts itself (see runPageCommand). */
-  private onInput(event: Electron.Event, input: Input, page = false): void {
+  private onInput(event: Electron.Event, input: Input, page?: TabRuntime): void {
     // Locked, no shortcut of the browser or an extension does anything (the lock form takes the keys).
     if (this.lockScreen) {
       if (commandForInput(input, process.platform)) event.preventDefault();
       return;
     }
+    if (Date.now() - (page?.agentInputAt ?? 0) > AGENT_INPUT_GRACE_MS) this.keyAt = Date.now();
     const command = commandForInput(input, process.platform);
     if (command && page && isPageFirst(command)) return;
     if (command) {
       event.preventDefault();
       this.runCommand(command);
+      return;
+    }
+    if (page ? this.takeStrayKey(page, input) : this.omniboxKeys.take(input)) {
+      event.preventDefault();
       return;
     }
     // Then extension shortcuts (chrome.commands), which never take one of Corvus's own.
@@ -3039,6 +3110,7 @@ export class BrowserWindowCtl {
     const scheme = parsed.protocol === "https:" ? "https" : parsed.protocol === "http:" ? "http" : parsed.protocol === "file:" ? "file" : "other";
     const view = this.profile.permissions.siteView(wc, url);
     const certError = this.certErrorOf(tab);
+    const dark = this.ctx.webDark.choice(this.profile, this.isPrivate, url);
     return {
       origin: view.origin,
       host: parsed.host || parsed.protocol.replace(/:$/, ""),
@@ -3048,7 +3120,15 @@ export class BrowserWindowCtl {
       permissions: view.permissions,
       zoomPercent: zoomPercent(wc.getZoomFactor()),
       ...(certError ? { certError, certAccepted: !tab.certError } : {}),
+      ...(dark ? { dark } : {}),
     };
+  }
+
+  /** Dark mode for the active tab's site: on, off, or (null) as in Settings. */
+  setSiteDark(choice: SiteDarkChoice | null): SiteInfo | null {
+    const tab = this.activeTab();
+    if (tab) this.ctx.webDark.setChoice(this.profile, this.isPrivate, pageUrl(tab), choice);
+    return this.siteInfo();
   }
 
   setSitePermission(kind: PermissionKind, decision: PermissionDecision | null): SiteInfo | null {

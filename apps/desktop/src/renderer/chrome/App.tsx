@@ -11,6 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import type { Bookmark, GroupColor } from "@corvus/shared";
 import { BAR_FOLDER_ID, BOOKMARK_DRAG_MIME, dropMoveIndex } from "../../shared/bookmark-tree";
 import { GROUP_COLOR_HEX, type WindowState } from "../../shared/ipc";
@@ -21,13 +22,14 @@ import { isWorkspaceTabUrl } from "../../shared/workspaces";
 import { chromeApi } from "../common/api";
 import { IconGlobe, IconLock, IconBack, IconChevronRight, IconClose, IconFolder, IconForward, IconHome, IconMenu, IconReload, IconSparkle } from "../common/icons";
 import { DialogBars, DialogModal } from "./Dialogs";
+import { keepDrafts } from "./RequestDialog";
 import { Favicon, colorName, setFaviconProfile } from "../common/ui";
 import { CommandBar } from "./CommandBar";
 import { ExtensionsToolbar } from "./Extensions";
 import { FindBar } from "./FindBar";
 import { LockScreen } from "./LockScreen";
 import { barMenuIcons } from "./menu-icons";
-import { Omnibox, PAGE_DRAG_MIME, type OmniboxHandle } from "./Omnibox";
+import { Omnibox, PAGE_DRAG_MIME, type OmniboxFocusRequest, type OmniboxHandle } from "./Omnibox";
 import { Organizer } from "./Organizer";
 import {
   AdblockButton,
@@ -85,15 +87,18 @@ export function App() {
   const barRef = useRef<HTMLDivElement>(null);
   const omniRef = useRef<OmniboxHandle>(null);
   // A focus request that arrives before the omnibox exists (the UI renders once state is in).
-  const pendingOmniFocus = useRef<boolean | null>(null);
+  const pendingOmniFocus = useRef<OmniboxFocusRequest | null>(null);
 
   useEffect(() => {
     void api.call("state.get").then(setState);
     const offState = api.onState(setState);
     const offCommand = api.onCommand((command) => {
       if (command.type === "focus-omnibox") {
-        if (omniRef.current) omniRef.current.focus(command.selectAll);
-        else pendingOmniFocus.current = command.selectAll;
+        if (omniRef.current) {
+          // At once: a key pressed before a later render would be typed into the address the new tab replaces.
+          flushSync(() => omniRef.current?.focus(command));
+          void api.call("ui.omniboxReady", command.request ?? null);
+        } else pendingOmniFocus.current = command;
       } else if (command.type === "close-overlays") {
         setEditor(null);
         setPopover(null);
@@ -131,9 +136,11 @@ export function App() {
   useEffect(() => {
     if (!state) return;
     const active = state.tabs.find((t) => t.id === state.activeTabId);
-    const selectAll = pendingOmniFocus.current ?? (active && isNewTabUrl(active.url) ? true : null);
+    const request = pendingOmniFocus.current ?? (active && isNewTabUrl(active.url) ? { selectAll: true } : null);
     pendingOmniFocus.current = null;
-    if (selectAll !== null) omniRef.current?.focus(selectAll);
+    if (!request || !omniRef.current) return;
+    omniRef.current.focus(request);
+    void api.call("ui.omniboxReady", request.request ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
@@ -152,6 +159,10 @@ export function App() {
   useEffect(() => {
     void api.call("ui.setOverlay", overlayOpen);
   }, [api, overlayOpen]);
+
+  useEffect(() => {
+    if (state) keepDrafts(state.dialog ? [state.dialog, ...state.dialogBars] : state.dialogBars);
+  }, [state?.dialog, state?.dialogBars]);
 
   // Popovers belong to the tab they were opened for.
   useEffect(() => setPopover((p) => (p?.kind === "downloads" ? p : null)), [state?.activeTabId]);
