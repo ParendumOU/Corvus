@@ -226,6 +226,9 @@ export const DNR_DEFAULTS_CHANNEL = "corvus:dnr-default-rulesets";
 /** Main-world global (removed again by the worker preload) that carries Corvus extension API calls. */
 export const EXTENSION_API_BRIDGE = "__corvusExtensionApi";
 
+/** Main-world global (removed again too) with the makers of chrome.* functions and events (preload/extension-api.ts). */
+export const EXTENSION_API_MAKERS = "__corvusExtensionApiMakers";
+
 const REQUEST_FILTER_PERMISSIONS: ReadonlySet<string> = new Set([
   "declarativeNetRequest",
   "declarativeNetRequestWithHostAccess",

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { registerDownloadApis, type DownloadsAccess } from "../src/main/extension-apis";
 import type { RouterCallback } from "../src/main/extensions";
 import { DownloadIdMap, downloadEvents, searchDownloads, toDownloadItem, toDownloadQuery } from "../src/shared/chrome-downloads";
-import { downloadStatus, safeDownloadPath, type DownloadAction, type DownloadRecord } from "../src/shared/downloads";
+import { downloadActions, downloadStatus, extensionDownloadUrl, reviveDownloads, safeDownloadPath, type DownloadAction, type DownloadRecord } from "../src/shared/downloads";
 
 const T0 = Date.UTC(2026, 9, 25, 12);
 
@@ -89,6 +89,24 @@ describe("chrome.downloads items", () => {
     for (const bad of ["", "/etc/passwd", "C:\\Windows\\x.dll", "../up.txt", "a/../../b", "a:b.txt", "bad\u0001name"]) expect(safeDownloadPath(bad)).toBeNull();
   });
 
+  it("lets extensions download the web and their own blobs, nothing internal", () => {
+    const own = "a".repeat(32);
+    const other = "b".repeat(32);
+    expect(extensionDownloadUrl("https://files.example/my vidéo.mp4", own)).toBe("https://files.example/my%20vid%C3%A9o.mp4");
+    for (const ok of [`blob:chrome-extension://${own}/1-2`, "blob:https://files.example/1-2", "blob:null/1-2", `chrome-extension://${own}/a.txt`, "filesystem:https://files.example/temporary/a", "data:text/plain,a"]) {
+      expect(extensionDownloadUrl(ok, own)).toBe(ok);
+    }
+    for (const bad of ["", "a.txt", "file:///etc/passwd", "corvus://settings/", "blob:corvus://settings/1", "javascript:1", `chrome-extension://${other}/a.txt`, `blob:chrome-extension://${other}/1`]) {
+      expect(extensionDownloadUrl(bad, own)).toBeNull();
+    }
+  });
+
+  it("offers no Retry for what cannot be asked for again", () => {
+    expect(downloadActions(record("a", { state: "interrupted" }))).toEqual(["retry", "remove"]);
+    expect(downloadActions(record("a", { state: "interrupted", once: true }))).toEqual(["remove"]);
+    expect(reviveDownloads([record("a", { state: "completed", once: true })])[0]!.once).toBe(true);
+  });
+
   it("says who a blocked program came from", () => {
     expect(downloadStatus(record("a", { state: "blocked" }))).toBe("Blocked: an AI agent tried to download a program");
     expect(downloadStatus(record("a", { state: "blocked", extensionId: "ext" }))).toBe("Blocked: an extension tried to download a program");
@@ -149,8 +167,15 @@ describe("chrome.downloads for extensions", () => {
     const id = await api.call("downloads.download", { url: "https://files.example/a.zip", filename: "sub/a.zip", saveAs: false });
     expect(id).toBe(1);
     expect(api.started).toEqual([{ extensionId: "ext", url: "https://files.example/a.zip", opts: { filename: "sub/a.zip", saveAs: false } }]);
-    await expect(api.call("downloads.download", { url: "https://files.example/a", method: "POST" })).rejects.toThrow("Only GET downloads");
-    await expect(api.call("downloads.download", { url: "https://files.example/a", headers: [{ name: "X", value: "1" }] })).rejects.toThrow("Only GET downloads");
+    await api.call("downloads.download", { url: "https://files.example/a", method: "POST", body: "a=1", headers: [{ name: "X-A", value: "1" }], conflictAction: "overwrite" });
+    expect(api.started[1]!.opts).toEqual({ saveAs: false, method: "POST", body: "a=1", headers: { "X-A": "1" }, conflictAction: "overwrite" });
+    await expect(api.call("downloads.download", { url: "https://files.example/a", method: "PUT" })).rejects.toThrow("Invalid method.");
+    await expect(api.call("downloads.download", { url: "https://files.example/a", body: "a=1" })).rejects.toThrow("Only POST");
+    await expect(api.call("downloads.download", { url: "https://files.example/a", conflictAction: "erase" })).rejects.toThrow("Invalid conflictAction.");
+    for (const name of ["Cookie", "Host", "sec-fetch-site", "Proxy-Authorization", "Referer"]) {
+      await expect(api.call("downloads.download", { url: "https://files.example/a", headers: [{ name, value: "1" }] })).rejects.toThrow("Unsafe request header name");
+    }
+    await expect(api.call("downloads.download", { url: "https://files.example/a", headers: [{ name: "X-A", value: "1\r\nHost: b" }] })).rejects.toThrow("Invalid request header.");
     await expect(api.call("downloads.download", {})).rejects.toThrow("Invalid URL.");
   });
 

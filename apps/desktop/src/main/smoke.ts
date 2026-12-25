@@ -76,6 +76,7 @@ import { runProfileTransferSmoke } from "./smoke-profile-transfer";
 import { runPdfSmoke } from "./smoke-pdf";
 import { runReaderSmoke } from "./smoke-reader";
 import { runExtensionSmoke } from "./smoke-extensions";
+import { runExtensionDownloadsSmoke } from "./smoke-extension-downloads";
 import { runExternalAppsSmoke } from "./smoke-external-apps";
 import { runFaviconSmoke, serveFaviconSmokeRoute } from "./smoke-favicon";
 import { fakeSearchDeps, runSearchSmoke } from "./smoke-search";
@@ -243,6 +244,11 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
     // CORVUS_SMOKE_ONLY=extensions: only the extension checks (their service worker ones need the sandbox: --cap-add SYS_ADMIN).
     if (process.env.CORVUS_SMOKE_ONLY === "extensions") {
       await runExtensionSmoke(ctx, { check, capture, log });
+      return;
+    }
+    // CORVUS_SMOKE_ONLY=extdownloads: only the downloads extensions start, in every way (the service worker ones need the sandbox: --cap-add SYS_ADMIN).
+    if (process.env.CORVUS_SMOKE_ONLY === "extdownloads") {
+      await runExtensionDownloadsSmoke(ctx, { check, capture, log });
       return;
     }
     // CORVUS_SMOKE_ONLY=cert: only the certificate error checks.
@@ -575,6 +581,7 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
       // Closes every window but `win` (which it hides and brings back).
       ["tray", () => runTraySmoke(ctx, { url, win, check })],
       ["extension", () => runExtensionSmoke(ctx, { check, capture, log })],
+      ["extensionDownloads", () => runExtensionDownloadsSmoke(ctx, { check, capture, log })],
       // Last: it moves the real pointer and keyboard focus of the display (put back afterwards).
       ["bgTabs", () => runBgTabsSmoke(ctx, { win, check, capture, log })],
     ];

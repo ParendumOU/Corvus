@@ -2,7 +2,7 @@
 
 Corvus is an AI-native Electron browser that is also an MCP server, with AI search, end-to-end-encrypted sync, and a full agent/automation toolset. This file is the one list of what is left to do; what shipped, release by release, is in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated: 2026-12-23 · current release: **v0.49.0** (Windows + Linux unsigned; macOS stays on v0.48.6) · Corvus for mobile **0.12.4** (Android preview)
+Last updated: 2026-12-25 · current release: **v0.49.1** (Windows + Linux unsigned; macOS stays on v0.48.6) · Corvus for mobile **0.12.4** (Android preview)
 
 ---
 
@@ -33,6 +33,7 @@ In order. Each item is one branch (`feat|fix/<name>`), validated and merged on i
 - **Autofill in frames, what is left**: about:blank and srcdoc frames get nothing (Electron runs no tab preload there); a frame covered by another element that lets clicks through (`pointer-events: none`) is not detected (IntersectionObserver v2 would, but it also rejects fields under their own floating labels); logins, cards and addresses sent from a form inside an iframe or a web component are not offered for saving (the submit capture listens on the top document).
 - **First click after an agent run**: in the desktop smoke, the first press of the mouse on a page after the agent steps is lost (the page gets only its release; the next click works, and v0.48.11 does the same). Find what takes it and whether it happens on Windows.
 - **Dark mode for web pages on mobile**: Android WebView has its own algorithmic darkening and iOS none, so it needs its own design. On desktop, what is left: dark logos in transparent pictures nearly vanish on a darkened page.
+- **chrome.downloads, what is left**: `onDeterminingFilename` can be listened to but never fires, so an extension that renames downloads there gets the usual name; `filesystem:` addresses fail (Session.downloadURL cannot read them); a POST answer is copied through memory (100 MB at most); every failure says NETWORK_FAILED, as Electron gives no reason; `removeFile` is refused.
 - **Parked**: WebScope active checks (opt-in), to revisit from another angle; Chrome extensions' declarativeNetRequest at scale, only if an extension needs it.
 
 ## Open decisions (owner)

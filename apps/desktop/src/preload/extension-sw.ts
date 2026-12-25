@@ -1,7 +1,7 @@
 // Preload for extension contexts (MV3 service workers and chrome-extension:// pages), registered
 // on each profile session after electron-chrome-extensions' own preload.
 import { contextBridge, ipcRenderer } from "electron";
-import { DNR_DEFAULTS_CHANNEL, EXTENSION_API_BRIDGE } from "../shared/extension-manifest";
+import { DNR_DEFAULTS_CHANNEL, EXTENSION_API_BRIDGE, EXTENSION_API_MAKERS } from "../shared/extension-manifest";
 import { inExtensionContext } from "./extension-context";
 
 const inExtension = inExtensionContext();
@@ -11,15 +11,17 @@ if (inExtension) {
   // such as uBlock Origin Lite use it, so mirror the APIs electron-chrome-extensions added to
   // `chrome` (windows, permissions, contextMenus, ...) onto it.
   contextBridge.executeInMainWorld({
-    args: [EXTENSION_API_BRIDGE],
-    func: (bridgeName: string) => {
+    args: [EXTENSION_API_BRIDGE, EXTENSION_API_MAKERS],
+    func: (bridgeName: string, makersName: string) => {
       const g = globalThis as unknown as Record<string, unknown> & { chrome?: Record<string, unknown>; browser?: Record<string, unknown> };
       const { chrome, browser } = g;
       // electron-chrome-extensions defines chrome.topSites and chrome.downloads as stubs; `chrome`
       // is frozen by now but the namespace objects are not, so point them at Corvus (topSites at the
       // history, downloads at the download list; main/extension-apis.ts).
       const bridge = g[bridgeName] as { invoke(id: string, name: string, args: unknown[]): Promise<unknown> } | undefined;
+      const makers = g[makersName] as { fn(name: string): unknown; event(name: string): unknown } | undefined;
       delete g[bridgeName];
+      delete g[makersName];
       const runtime = chrome?.runtime as { id?: string; getManifest?: () => { permissions?: unknown } } | undefined;
       const permissions = runtime?.getManifest?.().permissions;
       const topSites = chrome?.topSites as { get?: unknown } | undefined;
@@ -33,22 +35,12 @@ if (inExtension) {
         };
       }
       const downloads = chrome?.downloads as Record<string, unknown> | undefined;
-      if (bridge && runtime?.id && downloads && Array.isArray(permissions) && permissions.includes("downloads")) {
-        const id = runtime.id;
+      if (makers && downloads) {
+        // Without the permission too: the main process refuses the call and the extension hears why,
+        // where the library's stubs would answer as if the download had gone well.
         const methods = ["download", "search", "pause", "resume", "cancel", "erase", "open", "show", "showDefaultFolder", "getFileIcon", "acceptDanger", "removeFile", "setUiOptions"];
-        for (const name of methods) {
-          // An optional trailing callback, else a promise (like every chrome.* function).
-          downloads[name] = (...args: unknown[]) => {
-            const callback = typeof args[args.length - 1] === "function" ? (args.pop() as (result?: unknown) => void) : undefined;
-            const result = bridge.invoke(id, `downloads.${name}`, args);
-            if (!callback) return result;
-            result.then(callback, (err: unknown) => {
-              console.error(`downloads.${name}: ${(err as Error).message}`);
-              callback(undefined);
-            });
-            return undefined;
-          };
-        }
+        for (const name of methods) downloads[name] = makers.fn(`downloads.${name}`);
+        for (const name of ["onCreated", "onChanged", "onErased", "onDeterminingFilename"]) downloads[name] = makers.event(`downloads.${name}`);
       }
       if (!chrome || !browser || chrome === browser) return;
       for (const key of Object.keys(chrome)) {

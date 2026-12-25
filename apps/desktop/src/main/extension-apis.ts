@@ -14,7 +14,7 @@ import { searchHistory, toHistoryItem, visitsFor, type HistoryQuery } from "../s
 import { groupEvents, queryGroups, toChromeGroup, type ChromeTabGroup, type GroupPlacement, type TabGroupQuery } from "../shared/chrome-tab-groups";
 import { closedSessions, deviceSessions, type ChromeSessionTab, type ClosedTabEntry } from "../shared/chrome-sessions";
 import { effectiveOptions, sidePanelUrl, type SidePanelOptions } from "../shared/chrome-side-panel";
-import { DownloadIdMap, downloadEvents, searchDownloads, toDownloadItem, toDownloadQuery, type ChromeDownloadItem } from "../shared/chrome-downloads";
+import { DownloadIdMap, downloadEvents, searchDownloads, toDownloadItem, toDownloadQuery, toDownloadRequest, type ChromeDownloadItem, type DownloadRequest } from "../shared/chrome-downloads";
 import { isExecutableFilename, type DownloadAction, type DownloadRecord } from "../shared/downloads";
 import { activeShortcuts, manifestCommands } from "../shared/extension-commands";
 import type { RemoteDeviceTabs } from "../shared/open-tabs";
@@ -396,7 +396,7 @@ export function registerSidePanelApis(
 export interface DownloadsAccess {
   list(): DownloadRecord[];
   /** Starts a download for an extension; resolves with its id once it has started. */
-  download(extensionId: string, url: string, opts: { filename?: string; saveAs?: boolean }): Promise<string>;
+  download(extensionId: string, url: string, request: DownloadRequest): Promise<string>;
   act(id: string, action: DownloadAction): void;
   showDefaultFolder(): void;
   /** The file's icon as a data: URL. */
@@ -428,12 +428,7 @@ export function registerDownloadApis(host: ExtensionApiHost, access: DownloadsAc
     const o = obj(raw);
     const url = str(o.url);
     if (!url) throw new Error("Invalid URL.");
-    if ((o.method !== undefined && o.method !== "GET") || o.body !== undefined || (Array.isArray(o.headers) && o.headers.length > 0)) {
-      throw new Error("Only GET downloads without extra headers are supported.");
-    }
-    const filename = str(o.filename);
-    const id = await access.download(extensionId, url, { ...(filename !== undefined ? { filename } : {}), saveAs: o.saveAs === true });
-    return ids.number(id);
+    return ids.number(await access.download(extensionId, url, toDownloadRequest(o)));
   });
   h("search", (_event, query) => searchDownloads(items(access.list()), toDownloadQuery(query)));
   h("pause", (_event, id) => {

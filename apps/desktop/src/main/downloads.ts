@@ -4,9 +4,12 @@ import path from "node:path";
 import { app, dialog, shell, type DownloadItem, type Session, type WebContents } from "electron";
 import type { ProfileId } from "@corvus/shared";
 import type { DownloadsSummary } from "../shared/browser-ipc";
+import type { ConflictAction, DownloadRequest } from "../shared/chrome-downloads";
+import { filenameFromDisposition } from "../shared/download-queue";
 import {
   clearFinished,
   downloadProgress,
+  extensionDownloadUrl,
   isActiveDownload,
   isExecutableFilename,
   removeDownload,
@@ -61,6 +64,8 @@ interface ProfileDownloads {
 /** A program the person downloaded: it lands under a temporary name until they keep it. */
 interface HeldDownload {
   temp: string;
+  /** The folder it goes to when kept. */
+  folder: string;
   /** It finished downloading (into `temp`). */
   done: boolean;
   /** Kept while it was still downloading: it gets its name when it finishes. */
@@ -78,13 +83,23 @@ export class DownloadError extends Error {}
 /** How long a download an extension asked for may take to start. */
 const EXTENSION_START_TIMEOUT_MS = 30_000;
 
+/** The largest answer of a POST an extension downloads: it is held in memory (see fetchForExtension). */
+const MAX_COPY_BYTES = 100 * 1024 * 1024;
+
 type DownloadListListener = (profileId: string, before: readonly DownloadRecord[], after: readonly DownloadRecord[]) => void;
 
 interface ExtensionRequest {
   extensionId: string;
+  /** The address the extension gave. */
+  url: string;
   /** Relative path inside the downloads folder (safeDownloadPath). */
   filename?: string;
   saveAs: boolean;
+  conflictAction?: ConflictAction;
+  /** Its answer comes once: the list offers no Retry, and a program is held instead of asked for again. */
+  once: boolean;
+  /** The browser downloads a data: copy of the answer (see fetchForExtension): the list shows the extension's address, and this name when it gave none. */
+  copy?: { name: string };
   resolve(id: string): void;
 }
 
@@ -180,16 +195,26 @@ export class DownloadManager {
    * chrome.downloads.download: starts a download for an extension and resolves with its id once
    * the browser has started it (or held it back, for a program).
    */
-  downloadForExtension(runtime: ProfileRuntime, extensionId: string, url: string, opts: { filename?: string; saveAs?: boolean } = {}): Promise<string> {
-    if (!/^(https?|ftp|data):/i.test(url)) return Promise.reject(new DownloadError("Invalid URL."));
+  async downloadForExtension(runtime: ProfileRuntime, extensionId: string, url: string, opts: DownloadRequest = {}): Promise<string> {
+    // As the browser reports it back: a space or an accent left as given would never match.
+    const address = extensionDownloadUrl(url, extensionId);
+    if (address === null) throw new DownloadError("Invalid URL.");
     const filename = opts.filename === undefined ? undefined : safeDownloadPath(opts.filename);
-    if (filename === null) return Promise.reject(new DownloadError("Invalid filename."));
-    const key = `${runtime.profile.id}|${url}`;
+    if (filename === null) throw new DownloadError("Invalid filename.");
+    const { method, headers } = opts;
+    if ((method || headers) && !/^https?:/.test(address)) throw new DownloadError("Only http and https downloads can have a method or headers.");
+    const copy = method || address.startsWith("chrome-extension:") ? await this.fetchForExtension(runtime, extensionId, address, opts) : null;
+    const start = copy?.url ?? address;
+    const key = `${runtime.profile.id}|${start}`;
     return new Promise<string>((resolve, reject) => {
       const request: ExtensionRequest = {
         extensionId,
+        url: address,
         ...(filename ? { filename } : {}),
         saveAs: opts.saveAs === true,
+        ...(opts.conflictAction ? { conflictAction: opts.conflictAction } : {}),
+        once: Boolean(copy || headers) || /^(blob|filesystem):/.test(address),
+        ...(copy ? { copy: { name: copy.name } } : {}),
         resolve: (id) => {
           clearTimeout(timer);
           resolve(id);
@@ -201,8 +226,38 @@ export class DownloadManager {
         reject(new DownloadError("The download did not start."));
       }, EXTENSION_START_TIMEOUT_MS);
       this.extensionRequests.set(key, [...(this.extensionRequests.get(key) ?? []), request]);
-      runtime.session.downloadURL(url);
+      runtime.session.downloadURL(start, headers && !method ? { headers } : {});
     });
+  }
+
+  /** Session.downloadURL can neither POST nor read an extension's own files: Corvus gets them, and the browser saves the copy like any download. */
+  private async fetchForExtension(runtime: ProfileRuntime, extensionId: string, address: string, opts: DownloadRequest): Promise<{ url: string; name: string }> {
+    const { pathname } = new URL(address);
+    const name = path.posix.basename(pathname);
+    if (address.startsWith("chrome-extension:")) {
+      const root = runtime.session.extensions.getExtension(extensionId)?.path;
+      const file = root && path.join(root, decodeURIComponent(pathname));
+      if (!file || !file.startsWith(root + path.sep)) throw new DownloadError("Invalid URL.");
+      const own = await fs.promises.readFile(file).catch(() => null);
+      if (!own) throw new DownloadError("The file does not exist.");
+      return { url: `data:application/octet-stream;base64,${own.toString("base64")}`, name };
+    }
+    const response = await runtime.session.fetch(address, {
+      ...(opts.method ? { method: opts.method } : {}),
+      ...(opts.headers ? { headers: opts.headers } : {}),
+      ...(opts.body !== undefined ? { body: opts.body } : {}),
+      credentials: "include",
+    });
+    if (!response.ok) throw new DownloadError(`The server answered ${response.status}.`);
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for await (const part of response.body ?? []) {
+      size += part.byteLength;
+      if (size > MAX_COPY_BYTES) throw new DownloadError("The file is too large for a POST download.");
+      parts.push(part);
+    }
+    const mime = /^[\w.+-]+\/[\w.+-]+/.exec(response.headers.get("content-type") ?? "")?.[0] ?? "application/octet-stream";
+    return { url: `data:${mime};base64,${Buffer.concat(parts).toString("base64")}`, name: filenameFromDisposition(response.headers.get("content-disposition")) || name };
   }
 
   private takeExtensionRequest(profileId: string, url: string): ExtensionRequest | undefined {
@@ -252,8 +307,7 @@ export class DownloadManager {
   }
 
   private onWillDownload(runtime: ProfileRuntime, event: Electron.Event, item: DownloadItem, wc: WebContents | undefined, ephemeral = false): void {
-    const url = item.getURL();
-    const filename = item.getFilename() || "download";
+    const itemUrl = item.getURL();
     const tab = wc && !wc.isDestroyed() ? this.ctx.windows.byTabWebContents(wc) : undefined;
     // Whatever becomes of the file, a tab opened only for it does not stay behind, and a tab with a
     // page keeps showing that page's address. After this event: the download needs the tab until then.
@@ -263,7 +317,9 @@ export class DownloadManager {
     // A tab opened from the download queue ("Open page"): its download belongs to the queue.
     if (tab && this.ctx.queue.claimDownload(runtime, tab.window, tab.tab.id, item)) return tidyTab();
     // Matched on the address the extension gave, before any redirect.
-    const request = [...new Set([...item.getURLChain(), url])].reduce<ExtensionRequest | undefined>((found, u) => found ?? this.takeExtensionRequest(runtime.profile.id, u), undefined);
+    const request = [...new Set([...item.getURLChain(), itemUrl])].reduce<ExtensionRequest | undefined>((found, u) => found ?? this.takeExtensionRequest(runtime.profile.id, u), undefined);
+    const url = request?.copy ? request.url : itemUrl;
+    const filename = (request?.copy ? request.copy.name : item.getFilename()) || "download";
     const withoutViewer = [url, ...item.getURLChain()].some((u) => this.withoutViewerUrls.delete(u));
     if (!request && maybeInterceptPdf(this.ctx, item, tab, withoutViewer || this.saveAsUrls.has(url))) return;
     tidyTab();
@@ -279,7 +335,8 @@ export class DownloadManager {
     const window = tab?.window ?? this.ctx.windows.forProfile(runtime.profile.id)[0];
 
     // Programs an agent or an extension asked for wait until the person keeps them, whatever types they trust.
-    if ((agent || request) && !approved && program) {
+    // One whose address works only once downloads under a temporary name meanwhile: Keep could not get it again.
+    if ((agent || request) && !approved && program && !request?.once) {
       event.preventDefault();
       const blockedId = crypto.randomUUID();
       this.commit(runtime, {
@@ -310,33 +367,37 @@ export class DownloadManager {
     const site = downloadSite(item.getURLChain()[0] ?? url);
     // A program the person downloads, unless they chose "Save as" for it or trust its type from that
     // site: it downloads in the background under a temporary name while they decide.
-    const warn = program && !agent && !request && !approved && !saveAs && !isTrusted(entry.choices.get(), ext, site);
+    const warn = program && !approved && (request ? request.once : !agent && !saveAs && !isTrusted(entry.choices.get(), ext, site));
     const where = this.ctx.settings.get().downloads;
     const retried = this.retried.delete(approvalKey);
     // Any other file the person downloads, when they opt in (Settings, Downloads): a dialog asks whether it goes to the downloads
     // folder or somewhere they choose, and it downloads under a temporary name meanwhile.
-    const prompt = !warn && !agent && !request && !approved && !saveAs && !retried && !where.askWhereToSave && where.promptDestination && window !== undefined;
+    const prompt = !warn && !agent && !request?.saveAs && !approved && !saveAs && !retried && !where.askWhereToSave && where.promptDestination && window !== undefined;
     let held: HeldDownload | undefined;
+    const folder = suggested ? path.join(dir, path.dirname(suggested)) : dir;
+    const base = suggested ? path.basename(suggested) : filename;
+    const taken = (n: string): boolean => this.reserved.has(path.join(folder, n)) || fs.existsSync(path.join(folder, n));
+    const askConflict = request?.conflictAction === "prompt" && taken(base);
     if (warn || prompt) {
       fs.mkdirSync(dir, { recursive: true });
       const temp = uniqueFilename(`Unconfirmed ${crypto.randomInt(100_000, 1_000_000)}.crdownload`, (n) => this.reserved.has(path.join(dir, n)) || fs.existsSync(path.join(dir, n)));
-      held = { temp: path.join(dir, temp), done: false, kept: false, ...(prompt ? { destination: { abort: new AbortController() } } : {}) };
+      held = { temp: path.join(dir, temp), folder, done: false, kept: false, ...(prompt ? { destination: { abort: new AbortController() } } : {}) };
       item.setSavePath(held.temp);
-    } else if (saveAs || request?.saveAs === true || this.ctx.settings.get().downloads.askWhereToSave) {
+    } else if (saveAs || request?.saveAs === true || askConflict || this.ctx.settings.get().downloads.askWhereToSave) {
       item.setSaveDialogOptions({ defaultPath: path.join(dir, suggested ?? filename) });
     } else {
-      const folder = suggested ? path.join(dir, path.dirname(suggested)) : dir;
       fs.mkdirSync(folder, { recursive: true });
-      const base = suggested ? path.basename(suggested) : filename;
-      const name = uniqueFilename(base, (n) => this.reserved.has(path.join(folder, n)) || fs.existsSync(path.join(folder, n)));
+      const overwrite = request?.conflictAction === "overwrite";
+      const name = uniqueFilename(base, (n) => (overwrite ? this.reserved.has(path.join(folder, n)) : taken(n)));
       item.setSavePath(path.join(folder, name));
     }
 
+    const learns = !ephemeral && !request;
     const suggestion = keepSuggestion(entry.choices.get(), ext);
     const record: DownloadRecord = {
       id: crypto.randomUUID(),
       url,
-      filename,
+      filename: held ? base : filename,
       savePath: held ? "" : item.getSavePath(),
       mime: item.getMimeType(),
       totalBytes: item.getTotalBytes(),
@@ -347,8 +408,9 @@ export class DownloadManager {
       ...(extensionId ? { extensionId } : {}),
       ...(ephemeral ? { ephemeral: true } : {}),
       canResume: false,
-      // A private window learns nothing and keeps nothing: no "Always keep" there.
-      ...(warn ? { warning: { ext, site, ticked: !ephemeral && suggestion.ticked, scope: site ? suggestion.scope : "any", canRemember: !ephemeral } } : {}),
+      ...(request?.once ? { once: true } : {}),
+      // A private window learns nothing and keeps nothing: no "Always keep" there, nor for what an extension brings.
+      ...(warn ? { warning: { ext: isExecutableFilename(base) ? fileExtension(base) : ext, site, ticked: learns && suggestion.ticked, scope: site ? suggestion.scope : "any", canRemember: learns } } : {}),
     };
     this.live.set(record.id, item);
     if (held) {
@@ -359,7 +421,7 @@ export class DownloadManager {
     }
     this.commit(runtime, record);
     request?.resolve(record.id);
-    if (held?.destination && window) void this.askDestination(runtime, window, record.id, filename, site, held);
+    if (held?.destination && window) void this.askDestination(runtime, window, record.id, base, site, held);
     else if (held) window?.sendCommand({ type: "open-downloads" });
 
     // While a held program waits it has no place of its own yet, and the list shows its own name.
@@ -415,7 +477,7 @@ export class DownloadManager {
       this.reserved.delete(next.savePath);
       if (state === "cancelled" && !next.savePath) {
         // The save dialog was cancelled: nothing was downloaded, so nothing to list.
-        this.mutate(runtime, (list) => removeDownload(list, record.id));
+        this.drop(runtime, record.id);
         return;
       }
       if (state === "completed") this.entry(runtime).unseen.add(record.id);
@@ -473,7 +535,7 @@ export class DownloadManager {
     if (this.held.get(id) !== held) return;
     const choose = held.settled ?? (answer.button === 1 ? true : answer.button === 2 ? false : undefined);
     if (choose === undefined) {
-      this.mutate(runtime, (list) => removeDownload(list, id));
+      this.drop(runtime, id);
       this.discardHeld(id);
       return;
     }
@@ -502,14 +564,14 @@ export class DownloadManager {
       fs.rmSync(waiting.temp, { force: true });
       return;
     }
-    const dir = path.dirname(waiting.temp);
+    const dir = waiting.folder;
     let target: string;
     if (waiting.choose ?? this.ctx.settings.get().downloads.askWhereToSave) {
       const result = await dialog.showSaveDialog({ defaultPath: path.join(dir, record.filename) });
       if (result.canceled || !result.filePath) {
         // Like a cancelled save dialog: nothing kept, nothing listed.
         fs.rmSync(waiting.temp, { force: true });
-        this.mutate(runtime, (list) => removeDownload(list, id));
+        this.drop(runtime, id);
         return;
       }
       target = result.filePath;
@@ -521,6 +583,7 @@ export class DownloadManager {
     // download, would otherwise pick this name too and one would overwrite the other.
     this.reserved.add(target);
     try {
+      await fs.promises.mkdir(path.dirname(target), { recursive: true });
       await fs.promises.rename(waiting.temp, target);
     } catch {
       try {
@@ -598,6 +661,12 @@ export class DownloadManager {
     this.temps.update((list) => list.filter((t) => t !== waiting.temp));
   }
 
+  /** The person cancelled where to save it: it leaves the list, and an extension that asked for it hears "cancelled" first. */
+  private drop(runtime: ProfileRuntime, id: string): void {
+    const record = this.list(runtime).find((d) => d.id === id);
+    if (record?.extensionId) this.commit(runtime, { ...record, state: "cancelled", endedAt: Date.now() });
+    this.mutate(runtime, (list) => removeDownload(list, id));
+  }
 
   private commit(runtime: ProfileRuntime, record: DownloadRecord): void {
     this.entry(runtime).sessionIds.add(record.id);
@@ -635,7 +704,7 @@ export class DownloadManager {
         break;
       case "resume":
         if (item?.canResume()) item.resume();
-        else if (!item) this.retry(runtime, record);
+        else if (!item && !record.once) this.retry(runtime, record);
         break;
       case "cancel":
         item?.cancel();
@@ -667,7 +736,7 @@ export class DownloadManager {
         runtime.session.downloadURL(record.url);
         break;
       case "retry":
-        if (!item && (record.state === "cancelled" || record.state === "interrupted")) this.retry(runtime, record);
+        if (!item && !record.once && (record.state === "cancelled" || record.state === "interrupted")) this.retry(runtime, record);
         break;
     }
   }

@@ -232,7 +232,7 @@ export class ExtensionWindowBridge implements ProfileDelegate {
     const runtime = () => this.ctx.profiles.get(profileId);
     return {
       list: () => this.ctx.downloads.list(runtime()),
-      download: (extensionId, url, opts) => this.ctx.downloads.downloadForExtension(runtime(), extensionId, url, opts),
+      download: (extensionId, url, request) => this.ctx.downloads.downloadForExtension(runtime(), extensionId, url, request),
       act: (id, action) => this.ctx.downloads.act(runtime(), id, action),
       showDefaultFolder: () => {
         const dir = this.ctx.downloads.directory();

@@ -755,9 +755,20 @@ export class ExtensionHost {
 
   // ------------------------------------------------------------------ Corvus API handlers
 
-  /** Registers a chrome.* handler on electron-chrome-extensions' router; `permission` is enforced there. */
+  /** Registers a chrome.* handler on electron-chrome-extensions' router, for extensions with `permission`. */
   handle(name: string, callback: RouterCallback, permission?: string): void {
-    this.router().handle(name, callback, permission ? { permission } : {});
+    this.router().handle(name, (event, ...args) => {
+      if (permission && !(event.extension && this.granted(event.extension, permission))) throw new Error(`${name} requires the "${permission}" permission.`);
+      return callback(event, ...args);
+    });
+  }
+
+  /** In the manifest's permissions, or optional and allowed by the person (chrome.permissions.request). */
+  private granted(extension: Electron.Extension, permission: string): boolean {
+    const declared = (extension.manifest as Manifest).permissions;
+    if (Array.isArray(declared) && declared.includes(permission)) return true;
+    const now = this.router().handlers.get("permissions.getAll")?.callback({ type: "frame", extension }) as { permissions?: string[] } | undefined;
+    return now?.permissions?.includes(permission) === true;
   }
 
   /** Wraps an existing electron-chrome-extensions handler. */
@@ -765,11 +776,10 @@ export class ExtensionHost {
     this.wrapHandler(name, wrap);
   }
 
-  /** Sends an extension event to every loaded extension that declares `permission`. */
+  /** Sends an extension event to every loaded extension that has `permission`. */
   emit(permission: string, event: string, ...args: unknown[]): void {
     for (const ext of this.session.extensions.getAllExtensions()) {
-      const perms = (ext.manifest as Manifest).permissions;
-      if (Array.isArray(perms) && perms.includes(permission)) this.sendTo(ext.id, event, ...args);
+      if (this.granted(ext, permission)) this.sendTo(ext.id, event, ...args);
     }
   }
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.49.1
+
+### Desktop
+- **Files downloaded by extensions are saved.** Video downloaders that join picture and sound themselves, such as FDownloader for Facebook, showed the video as downloaded, but Corvus refused the file they had put together: it was in no folder and not in Downloads. Files that extensions build now land in your downloads folder, or where you choose if you set Corvus to ask, and are listed in Downloads like any other. Extensions can also save their own files, send forms and request headers with a download, and replace a file of the same name; and when a download fails or you cancel it, the extension is told instead of believing it went well. Programs that extensions bring still wait for you to keep or discard them.
+
 ## v0.49.0
 
 ### Desktop

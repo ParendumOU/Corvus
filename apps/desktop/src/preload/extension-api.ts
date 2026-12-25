@@ -5,7 +5,7 @@
 // whose router in the main process checks the manifest permission of every call (see
 // main/extension-apis.ts).
 import { contextBridge, ipcRenderer } from "electron";
-import { EXTENSION_API_BRIDGE } from "../shared/extension-manifest";
+import { EXTENSION_API_BRIDGE, EXTENSION_API_MAKERS } from "../shared/extension-manifest";
 import { inExtensionContext } from "./extension-context";
 
 if (inExtensionContext()) {
@@ -22,8 +22,8 @@ if (inExtensionContext()) {
   };
   contextBridge.exposeInMainWorld(EXTENSION_API_BRIDGE, bridge);
   contextBridge.executeInMainWorld({
-    args: [EXTENSION_API_BRIDGE],
-    func: (bridgeName: string) => {
+    args: [EXTENSION_API_BRIDGE, EXTENSION_API_MAKERS],
+    func: (bridgeName: string, makersName: string) => {
       type Bridge = typeof bridge;
       const g = globalThis as unknown as Record<string, unknown> & { chrome?: Record<string, unknown> & { runtime?: { id?: string; getManifest?: () => { permissions?: unknown } } } };
       const chrome = g.chrome;
@@ -32,6 +32,23 @@ if (inExtensionContext()) {
       if (!chrome || !api || !id) return;
       const manifest = chrome.runtime?.getManifest?.() ?? {};
       const granted = new Set(Array.isArray(manifest.permissions) ? manifest.permissions.filter((p): p is string => typeof p === "string") : []);
+
+      // A failed call reaches its callback with chrome.runtime.lastError set, only while it runs.
+      const failCallback = (callback: (result?: unknown) => void, message: string): void => {
+        const runtime = g.chrome?.runtime as object;
+        const own = Object.getOwnPropertyDescriptor(runtime, "lastError");
+        try {
+          Object.defineProperty(runtime, "lastError", { value: { message }, configurable: true, enumerable: true });
+        } catch (err) {
+          console.error("Corvus: chrome.runtime.lastError unavailable", err);
+        }
+        try {
+          callback(undefined);
+        } finally {
+          if (own) Object.defineProperty(runtime, "lastError", own);
+          else delete (runtime as { lastError?: unknown }).lastError;
+        }
+      };
 
       // chrome.* functions accept an optional trailing callback and otherwise return a promise.
       const fn =
@@ -44,7 +61,7 @@ if (inExtensionContext()) {
             (value) => callback(value),
             (err: unknown) => {
               console.error(`${name}: ${(err as Error).message}`);
-              callback(undefined);
+              failCallback(callback, (err as Error).message);
             },
           );
           return undefined;
@@ -79,6 +96,8 @@ if (inExtensionContext()) {
           return this.listeners.size > 0;
         }
       }
+
+      Object.defineProperty(g, makersName, { value: { fn, event: (name: string) => new ExtensionEvent(name) }, configurable: true });
 
       const ns = (prefix: string, fns: string[], events: string[], extra: Record<string, unknown> = {}): Record<string, unknown> => ({
         ...Object.fromEntries(fns.map((f) => [f, fn(`${prefix}.${f}`)])),

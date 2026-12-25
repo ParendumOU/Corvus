@@ -77,6 +77,7 @@ export const SMOKE_STEP_SECONDS: Readonly<Record<string, number>> = {
   profileLock: 11,
   tray: 2,
   extension: 89,
+  extensionDownloads: 20,
   bgTabs: 25,
 };
 

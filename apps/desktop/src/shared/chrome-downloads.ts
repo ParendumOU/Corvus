@@ -72,6 +72,48 @@ export function toDownloadItem(r: DownloadRecord & { extensionId?: string }, id:
   };
 }
 
+export const CONFLICT_ACTIONS = ["uniquify", "overwrite", "prompt"] as const;
+export type ConflictAction = (typeof CONFLICT_ACTIONS)[number];
+
+/** What chrome.downloads.download asks for, besides the address. */
+export interface DownloadRequest {
+  filename?: string;
+  saveAs?: boolean;
+  conflictAction?: ConflictAction;
+  method?: "POST";
+  headers?: Record<string, string>;
+  body?: string;
+}
+
+/** Request headers only the browser sets (Chrome refuses them too). */
+const UNSAFE_HEADER =
+  /^(accept-charset|accept-encoding|access-control-request-(headers|method|private-network)|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|(proxy|sec)-.*)$/i;
+
+/** The options of a chrome.downloads.download call; throws Chrome's error for the ones it refuses. */
+export function toDownloadRequest(o: Record<string, unknown>): DownloadRequest {
+  const out: DownloadRequest = { saveAs: o.saveAs === true };
+  if (typeof o.filename === "string") out.filename = o.filename;
+  if (o.conflictAction !== undefined) {
+    if (!CONFLICT_ACTIONS.includes(o.conflictAction as ConflictAction)) throw new Error("Invalid conflictAction.");
+    out.conflictAction = o.conflictAction as ConflictAction;
+  }
+  if (o.method !== undefined && o.method !== "GET" && o.method !== "POST") throw new Error("Invalid method.");
+  if (o.method === "POST") out.method = "POST";
+  if (typeof o.body === "string") {
+    if (!out.method) throw new Error("Only POST downloads can have a body.");
+    out.body = o.body;
+  }
+  if (Array.isArray(o.headers) && o.headers.length > 0) {
+    out.headers = {};
+    for (const h of o.headers as Array<{ name?: unknown; value?: unknown } | null>) {
+      if (typeof h?.name !== "string" || typeof h.value !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(h.name) || /[\r\n\0]/.test(h.value)) throw new Error("Invalid request header.");
+      if (UNSAFE_HEADER.test(h.name)) throw new Error("Unsafe request header name");
+      out.headers[h.name] = h.value;
+    }
+  }
+  return out;
+}
+
 export interface DownloadQuery {
   id?: number;
   url?: string;

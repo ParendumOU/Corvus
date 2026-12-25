@@ -23,6 +23,8 @@ export interface DownloadRecord {
   /** From a private window: listed while it is open, never saved. */
   ephemeral?: boolean;
   canResume: boolean;
+  /** It cannot be asked for again (an extension's blob:, POST or own headers): no Retry. */
+  once?: boolean;
   /** A program the person downloaded (state "blocked"): it waits under a temporary name for Keep or Discard. */
   warning?: DownloadWarning;
 }
@@ -128,6 +130,7 @@ export function reviveDownloads(raw: unknown): DownloadRecord[] {
       ...(typeof r.endedAt === "number" ? { endedAt: r.endedAt } : {}),
       agent: r.agent === true,
       canResume: false,
+      ...(r.once === true ? { once: true } : {}),
     });
   }
   return out;
@@ -182,7 +185,7 @@ export function downloadActions(record: DownloadRecord): DownloadAction[] {
       return ["open", "show", "remove"];
     case "cancelled":
     case "interrupted":
-      return ["retry", "remove"];
+      return record.once ? ["remove"] : ["retry", "remove"];
     case "blocked":
       return ["keep", "discard"];
   }
@@ -205,6 +208,24 @@ export function safeDownloadPath(name: string): string | null {
   const parts = name.replace(/\\/g, "/").split("/").filter((p) => p !== "" && p !== ".");
   if (/^([a-z]:|\/)/i.test(name) || parts.length === 0 || parts.some((p) => p === ".." || /[<>:"|?*\u0000-\u001f]/.test(p))) return null;
   return parts.join("/");
+}
+
+/**
+ * The address an extension may download, normalized as the browser reports it back, or null: the
+ * web, data:, its own files, and blob: or filesystem: addresses of its own pages or of web pages.
+ */
+export function extensionDownloadUrl(raw: string, extensionId: string): string | null {
+  const own = `chrome-extension://${extensionId}`;
+  try {
+    const url = new URL(raw);
+    if (/^(https?|ftp|data):$/.test(url.protocol)) return url.href;
+    if (url.protocol === "chrome-extension:") return url.href.startsWith(`${own}/`) ? url.href : null;
+    if (url.protocol !== "blob:" && url.protocol !== "filesystem:") return null;
+    const inner = url.href.slice(url.protocol.length);
+    return /^(https?:\/\/|null\/)/.test(inner) || inner.startsWith(`${own}/`) ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Where a file the person downloads goes: ask each time (downloads folder or a place they choose), always the downloads folder, or always the save dialog. */
