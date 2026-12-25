@@ -2,7 +2,7 @@
 
 Corvus is an AI-native Electron browser that is also an MCP server, with AI search, end-to-end-encrypted sync, and a full agent/automation toolset. This file is the one list of what is left to do; what shipped, release by release, is in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated: 2026-12-25 · current release: **v0.49.1** (Windows + Linux unsigned; macOS stays on v0.48.6) · Corvus for mobile **0.12.4** (Android preview)
+Last updated: 2026-12-25 · current release: **v0.49.2** (Windows + Linux unsigned; macOS stays on v0.48.6) · Corvus for mobile **0.12.4** (Android preview)
 
 ---
 

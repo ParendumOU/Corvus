@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v0.49.2
+
+### Desktop
+- **Sites that work in the background load again with dark mode for web pages on.** With that option active, Corvus left the web workers of every page stopped, so sites that rely on them never finished: Proton Mail, for one, did not show a message until the developer tools were open. Workers now start at once, and a frame that does not answer in 3 seconds is shown in its own colours instead of being held.
+
 ## v0.49.1
 
 ### Desktop

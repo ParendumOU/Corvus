@@ -41,6 +41,18 @@ interface Page {
   printing: boolean;
 }
 
+interface AttachedTarget {
+  sessionId: string;
+  targetInfo?: { type?: string };
+}
+
+/**
+ * Chromium also pauses the workers that a filter leaves out, without announcing them, so nobody could
+ * start them again: only service workers, which it does not pause, are left out.
+ */
+const PAUSE_NEW_TARGETS = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "browser", exclude: true }, { type: "tab", exclude: true }, { type: "service_worker", exclude: true }, {}] };
+const FRAME_ANSWER_MS = 3000;
+
 /**
  * Dark mode for web pages: tells Chromium, per tab and over its
  * DevTools protocol, which colour scheme the page is asked for and whether to darken what stays
@@ -246,8 +258,8 @@ export class WebDarkService {
     }
     if (!page.hooked) {
       page.hooked = true;
-      dbg.on("message", (_event, method, params) => {
-        if (method === "Target.attachedToTarget") this.frameAttached(wc, page, params as { sessionId: string; targetInfo?: { type?: string } });
+      dbg.on("message", (_event, method, params, parent) => {
+        if (method === "Target.attachedToTarget") this.targetAttached(wc, page, params as AttachedTarget, parent || undefined);
         else if (method === "Target.detachedFromTarget") page.frames.delete((params as { sessionId: string }).sessionId);
       });
       dbg.on("detach", () => {
@@ -264,16 +276,24 @@ export class WebDarkService {
     page.told = samePlan(plan, LEAVE_PLAN) ? null : plan;
     void this.paintAll(wc, page, plan);
     // Frames of other sites run in processes of their own and wait, unpainted, to be told the same.
-    this.send(wc, "Target.setAutoAttach", page.told ? { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] } : { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
+    this.send(wc, "Target.setAutoAttach", page.told ? PAUSE_NEW_TARGETS : { autoAttach: false, waitForDebuggerOnStart: false, flatten: true });
     this.setThemeScript(wc, page, plan);
   }
 
-  private frameAttached(wc: WebContents, page: Page, params: { sessionId: string; targetInfo?: { type?: string } }): void {
-    if (params.targetInfo?.type !== "iframe") return;
-    page.frames.add(params.sessionId);
+  /** Everything announced here is stopped until it is told to go on: no path may leave it waiting. */
+  private targetAttached(wc: WebContents, page: Page, { sessionId, targetInfo }: AttachedTarget, parent?: string): void {
+    const release = (): Promise<unknown> => this.send(wc, "Runtime.runIfWaitingForDebugger", {}, sessionId);
+    const letGo = (): Promise<unknown> => this.send(wc, "Target.detachFromTarget", { sessionId }, parent);
+    if (targetInfo?.type !== "iframe") {
+      void release().then(letGo);
+      return;
+    }
+    page.frames.add(sessionId);
     // Told to go on before it has answered, the frame stays paused and takes the page around it along.
-    const told = [this.paint(wc, page.plan, params.sessionId), this.send(wc, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: "iframe" }] }, params.sessionId)];
-    void Promise.all(told).then(() => this.send(wc, "Runtime.runIfWaitingForDebugger", {}, params.sessionId));
+    const told = Promise.all([this.paint(wc, page.plan, sessionId), this.send(wc, "Target.setAutoAttach", PAUSE_NEW_TARGETS, sessionId)]);
+    // A frame that does not answer is shown in its own colours rather than never.
+    const late = setTimeout(() => void letGo(), FRAME_ANSWER_MS);
+    void told.then(release).then(() => clearTimeout(late));
   }
 
   private paintAll(wc: WebContents, page: Page, plan: DarkPlan): Promise<unknown> {

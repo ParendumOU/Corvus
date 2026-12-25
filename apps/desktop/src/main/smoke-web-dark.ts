@@ -64,8 +64,46 @@ const PAGES: Record<string, { html: string; csp?: string }> = {
   "/below": { html: page("body{margin:0;background:#1d3b57;color:#fff}.top{height:100vh}.rest{background:#fff;color:#222;height:1500px}", `<div class="top"><p id="text">Dark at the top</p></div><div class="rest">White further down</div>`) },
   "/app": { html: page("body{margin:0;background:#fff}#root{background:#101418;color:#e6e6e6;height:3000px}.chip{background:#fff;color:#111;padding:6px;display:inline-block}", `<div id="root"><p class="chip" id="chip">A white label</p></div>`) },
   "/select": { html: page(PLAIN_STYLE, `<p id="quote" style="margin:260px 40px 0">Ravens solve puzzles and remember faces.</p>`) },
+  // A frame that starts a worker of its own and tells the page around it what it hears.
+  "/working": { html: page(DARK_STYLE, `<script>new Worker("/worker.js").onmessage = () => parent.postMessage("frame worker", "*")</script>`) },
   "/changes": { html: page(PLAIN_STYLE, `<div id="app">Loading</div>`) },
 };
+
+const SCRIPTS: Record<string, string> = {
+  "/worker.js": "postMessage(1)",
+  "/nested.js": 'new Worker("/worker.js").onmessage = () => postMessage(1)',
+  "/shared.js": "onconnect = (e) => e.ports[0].postMessage(1)",
+  "/service.js": "oninstall = () => skipWaiting(); onactivate = (e) => e.waitUntil(clients.claim())",
+};
+
+/** What pages start after they load: each part answers, or is still stopped when the time is up. */
+const PARTS = `(async () => {
+  const say = (name) => "<script>parent.postMessage(" + JSON.stringify(name) + ", '*')<" + "/script>";
+  const blob = (text, type) => URL.createObjectURL(new Blob([text], { type }));
+  const heard = (target) => new Promise((resolve) => { target.onmessage = () => resolve(true); });
+  const frame = (name, set) => new Promise((resolve) => {
+    addEventListener("message", (e) => e.data === name && resolve(true));
+    const el = document.createElement("iframe");
+    set(el, say(name));
+    document.body.append(el);
+  });
+  const parts = {
+    "worker": () => heard(new Worker("/worker.js")),
+    "module worker": () => heard(new Worker("/worker.js", { type: "module" })),
+    "blob worker": () => heard(new Worker(blob("postMessage(1)", "text/javascript"))),
+    "worker in a worker": () => heard(new Worker("/nested.js")),
+    "shared worker": () => { const shared = new SharedWorker("/shared.js"); return heard(shared.port); },
+    "service worker": () => navigator.serviceWorker.register("/service.js").then(() => navigator.serviceWorker.ready).then(() => true),
+    "sandboxed srcdoc": () => frame("sandboxed srcdoc", (el, html) => { el.sandbox = "allow-scripts"; el.srcdoc = html; }),
+    "sandboxed blob": () => frame("sandboxed blob", (el, html) => { el.sandbox = "allow-scripts"; el.src = blob(html, "text/html"); }),
+    "written frame": () => frame("written frame", (el, html) => setTimeout(() => { el.contentDocument.write(html); el.contentDocument.close(); })),
+    "frame worker": () => frame("frame worker", (el) => { el.src = "http://127.0.0.1:" + location.port + "/working"; }),
+    "refused request": () => fetch("/refused").then((r) => r.status === 422),
+  };
+  const late = () => new Promise((resolve) => setTimeout(resolve, 8000, false));
+  const answers = await Promise.all(Object.entries(parts).map(async ([name, start]) => [name, await Promise.race([start().catch(String), late()])]));
+  return answers.filter(([, answer]) => answer !== true);
+})()`;
 
 type Rgb = [number, number, number];
 const light = ([r, g, b]: Rgb): number => (r * 299 + g * 587 + b * 114) / 1000;
@@ -134,6 +172,9 @@ export async function runWebDarkSmoke(ctx: AppContext, h: Helpers): Promise<void
     const route = (req.url ?? "/").split("?")[0]!;
     if (route === "/photo.png") return void res.writeHead(200, { "Content-Type": "image/png" }).end(picture);
     if (route === "/plain.css") return void res.writeHead(200, { "Content-Type": "text/css" }).end(PLAIN_STYLE);
+    if (route === "/refused") return void res.writeHead(422).end();
+    const script = SCRIPTS[route];
+    if (script) return void res.writeHead(200, { "Content-Type": "text/javascript" }).end(script);
     const found = PAGES[route];
     if (!found) return void res.writeHead(404).end();
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...(found.csp ? { "Content-Security-Policy": found.csp } : {}) }).end(found.html.replaceAll("PORT", String(port)));
@@ -256,6 +297,13 @@ export async function runWebDarkSmoke(ctx: AppContext, h: Helpers): Promise<void
     const framed = await watchFrames(wc, go(visits, at("/frames")));
     const inFrames = async (): Promise<boolean> => light((await pixelAt(wc, "#same", 0.9, 0.9)) ?? [255, 255, 255]) < 60 && light((await pixelAt(wc, "#other", 0.9, 0.9)) ?? [255, 255, 255]) < 60;
     check("web dark: frames of the same site and of another one, with no white frame", (await until(inFrames)) && noFlash(framed), { framed, processes: new Set(wc.mainFrame.framesInSubtree.map((f) => f.osProcessId)).size, same: await pixelAt(wc, "#same", 0.9, 0.9), other: await pixelAt(wc, "#other", 0.9, 0.9) });
+    for (const [name, route, host] of [["darkened", "/plain", "parts"], ["dark by itself", "/dark", "ownparts"]] as const) {
+      await go(visits, at(route, host))();
+      const stopped: unknown[] = [];
+      // The second round starts them on a page whose look is known.
+      for (let i = 0; i < 2; i++) stopped.push(...((await wc.executeJavaScript(PARTS)) as unknown[]));
+      check(`web dark: nothing a page starts is held up (${name})`, stopped.length === 0, stopped);
+    }
     await go(visits, at("/changes"))();
     await wc.executeJavaScript(`document.getElementById("app").innerHTML = '<div id="late" style="background:#fafafa;color:#333;height:300px">Later</div><button id="latebuy" style="background:#ffcc33;color:#111;border:0;padding:14px">Buy</button>'`);
     const late = await until(async () => light((await pixelAt(wc, "#late")) ?? [255, 255, 255]) < 60 && (await contrastOf(wc, "#latebuy")).ratio >= 4.5);
@@ -327,7 +375,8 @@ export async function runWebDarkSmoke(ctx: AppContext, h: Helpers): Promise<void
     wc.debugger.on("detach", () => detached++);
     ctx.settings.update({ webscope: { enabled: false } });
     ctx.webscope.apply();
-    const back = await until(() => wc.debugger.isAttached());
+    // The open page goes light for a moment: only the next one is watched for white frames.
+    const back = (await until(() => wc.debugger.isAttached())) && (await turnsDark(visits));
     const afterScope = await watchFrames(wc, go(visits, at("/transparent")));
     check("web dark: comes back by itself once WebScope lets go of the page's debugger", detached > 0 && back && noFlash(afterScope) && (await turnsDark(visits)), { detached, back, afterScope });
 

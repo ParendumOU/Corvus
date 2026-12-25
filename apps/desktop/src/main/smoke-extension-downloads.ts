@@ -146,6 +146,8 @@ export async function runExtensionDownloadsSmoke(ctx: AppContext, h: SmokeHelper
   const win: BrowserWindowCtl = ctx.windows.target();
   const host = win.profile.extensions;
   await host.whenReady();
+  // Cookies do not look at the port: other steps leave theirs on this host.
+  await win.profile.session.clearStorageData({ origin, storages: ["cookies"] });
   const before = ctx.settings.get().downloads;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "corvus-extdl-"));
   const dir = path.join(root, "Downloads");
