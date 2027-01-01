@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.49.4
+
+### Desktop
+- **Corvus knows again from the first visit which sites must always be secure.** Browsers come with a list of sites that may only be opened over a secure connection, such as YouTube and every .dev address. Corvus stopped using that list in late December, because the engine it is built on had grown too old, and a site on it that you had not visited before could be opened without that protection. The engine is now up to date and the list works again, and from now on no new version of Corvus can come out with an engine that is about to lose it.
+- **The security fixes of the last two months for the browser engine.** Corvus moves to Electron 44.13.4, with the fixes published since October for how pages, pictures, video and PDFs are shown. It also no longer trusts certificates issued by a certificate company (eMudhra) whose signing certificates were compromised: a site that still uses one shows the certificate warning. Electron's own fixes come with it, among them that extensions which sleep in the background get the events that should wake them, and that pasting on Linux no longer hangs until you restart.
+
 ## v0.49.3
 
 ### Desktop

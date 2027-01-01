@@ -50,6 +50,7 @@ if [ "$checksums_only" -eq 0 ]; then
   [ -z "$(git status --porcelain)" ] || die "working tree is not clean: commit first so the release matches a commit"
   [ "$(release_state)" != "false" ] || die "$tag is already published on $PUBLIC_REPO: refusing to touch a public release"
   command -v docker >/dev/null 2>&1 || die "docker is required"
+  node apps/desktop/scripts/electron-age.mjs --release || die "this Electron is too old for a release: update it first"
 
   # electron-builder uploads several artifacts at once, and when no release exists yet each upload
   # can create its own draft (v0.2.0 ended up split over two). Create the draft first so every

@@ -42,6 +42,7 @@ The smoke test starts the real Electron app under Xvfb and drives it end to end,
 - Anything an agent can trigger must go through the existing access levels and approval gate. Text that comes from web pages is untrusted and must stay marked as such.
 - Keep comments for the reasons behind non-obvious code, not for what the code does.
 - If you change `packages/mcp-server`, rebuild the Claude Code bridge bundle with `docker compose run --rm dev pnpm --filter @corvus/mcp-server run bundle:bridge` and commit it.
+- If you update Electron, put its version and the day it was published (https://releases.electronjs.org) in `apps/desktop/electron-release.json` too. Chromium stops using its built-in list of https-only sites ten weeks after it was built, so the validation warns when Electron is over six weeks old and `scripts/publish-release.sh` refuses to build a release when it is over nine (`node apps/desktop/scripts/electron-age.mjs` tells its age).
 
 ## Commits and pull requests
 

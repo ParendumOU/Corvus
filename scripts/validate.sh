@@ -25,6 +25,8 @@ for script in node_modules/.pnpm/electron@*/node_modules/electron/install.js; do
   [ -f "$script" ] && node "$script" >/dev/null 2>&1
 done
 stamp "installed"
+# Only told here: an old Electron stops a release (scripts/publish-release.sh), not the work.
+node apps/desktop/scripts/electron-age.mjs 2>&1 | sed 's/^/[validate] /'
 
 pnpm -r build || fail "build failed"
 pnpm --filter @corvus/mcp-server bundle:bridge >/dev/null || fail "bridge bundle failed"

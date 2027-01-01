@@ -1,6 +1,6 @@
 # Chrome extensions in Corvus
 
-Corvus (Electron 44, Chromium 146) runs Chrome extensions through three layers:
+Corvus (Electron 44, Chromium 152) runs Chrome extensions through three layers:
 
 1. **Electron's native extension system**: loading, content scripts, MV3 service workers and the `chrome.*` APIs Chromium implements for Electron.
 2. **electron-chrome-extensions 4.9.0**: `chrome.tabs`/`windows` events, actions and popups, context menus, notifications, cookies, permissions, `webNavigation`, injected through a preload into extension pages and service workers.

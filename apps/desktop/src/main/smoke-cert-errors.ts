@@ -4,6 +4,7 @@ import https from "node:https";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { desktopCapturer, screen, type Session, type WebContents } from "electron";
+import electronRelease from "../../electron-release.json";
 import type { AppContext } from "./context";
 import { openMcpSession, type McpSession } from "./smoke-agent";
 import { selfSignedCert } from "./smoke-assist";
@@ -30,6 +31,8 @@ const js = <T>(wc: WebContents, expr: string): Promise<T | null> => (wc.executeJ
 /** A 1x1 PNG, the router page's own image (a subresource on the same host). */
 const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg==", "base64");
 const HSTS_HOST = "hsts.corvus-smoke.test";
+/** Ten weeks, less a day: the build is a few hours older than its publication. */
+const PRELOAD_LIST_MS = 69 * 86_400_000;
 const ROUTER_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Router admin</title></head>
 <body style="font-family:sans-serif;padding:24px"><h1>Router admin</h1><p>Signal strength: excellent.</p><img id="logo" src="/logo.png" width="16" height="16"></body></html>`;
 
@@ -134,10 +137,10 @@ export async function runCertErrorSmoke(ctx: AppContext, { win, check }: Helpers
     await learnHsts(session, HSTS_HOST);
     const hstsAnswers = [before, ...(await Promise.all([HSTS_HOST, "corvus-smoke.test", "10.0.10.1"].map(isHsts)))];
     check("certificate errors: HSTS comes from Chromium's own state (a site that sent the header, others not)", hstsAnswers.join() === "false,true,false,false", hstsAnswers);
-    // Chromium trusts its built-in list for ten weeks after its build, then only what sites sent: no fault of this code.
     const preloaded = await Promise.all(["corvus-smoke.dev", "www.youtube.com"].map(isHsts));
-    if (preloaded.some(Boolean)) check("certificate errors: HSTS covers Chromium's preloaded sites (.dev, youtube.com)", preloaded.every(Boolean), preloaded);
-    else console.log("[smoke] SKIP certificate errors: HSTS covers Chromium's preloaded sites", "this Electron is over ten weeks old, so Chromium no longer uses its preload list: update Electron");
+    // Chromium uses its built-in list for ten weeks after its build (scripts/electron-age.mjs stops a release before that).
+    if (Date.now() - Date.parse(electronRelease.published) < PRELOAD_LIST_MS) check("certificate errors: HSTS covers Chromium's preloaded sites (.dev, youtube.com)", preloaded.every(Boolean), preloaded);
+    else console.log("[smoke] SKIP certificate errors: HSTS covers Chromium's preloaded sites", "this Electron is about ten weeks old or more, when Chromium stops using its preload list: update Electron");
 
     // A person opens the self-signed site: the error page, never a blank page or the lock.
     ctx.settings.update({ appearance: { theme: "light", language: "en" } });
