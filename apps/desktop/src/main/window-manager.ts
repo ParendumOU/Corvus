@@ -22,6 +22,9 @@ export class WindowManager implements PermissionHost {
     pointer: () => this.cursor(),
     partners: (from) => this.windows.filter((w) => w !== from && !w.isDisposed() && from.canTradeTabsWith(w) && w.win.isVisible() && !w.win.isMinimized()),
     tearOff: (from, ids, pointer) => this.tearOff(from, ids, pointer),
+    join: (from, ids, to) => {
+      if (this.moveTabs(from, ids, to)) to.present();
+    },
   });
 
   constructor(private readonly ctx: AppContext) {}
@@ -125,8 +128,8 @@ export class WindowManager implements PermissionHost {
   }
 
   /** A drag of tabs (`ids`, the person holding `grabbed`) started in `from`'s strip: the new window's preview follows the pointer. */
-  dragStarted(from: BrowserWindowCtl, ids: readonly TabId[], grabbed: TabId): void {
-    if (ids.length > 0 && !from.profile.locked) this.dragPreview.start(from, ids, grabbed);
+  dragStarted(from: BrowserWindowCtl, ids: readonly TabId[], grabbed: TabId, byHand = false): void {
+    if (ids.length > 0 && !from.profile.locked) this.dragPreview.start(from, ids, grabbed, byHand);
   }
 
   /**

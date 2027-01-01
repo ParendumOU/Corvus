@@ -1,24 +1,29 @@
-import { BrowserWindow, ipcMain, nativeTheme, type IpcMainEvent } from "electron";
+import { BrowserWindow, ipcMain, nativeTheme, type IpcMainEvent, type MouseInputEvent, type WebContents } from "electron";
 import type { TabId } from "@corvus/shared";
 import { DRAG_PREVIEW_DROP, DRAG_PREVIEW_EVENT, type DragPreviewState } from "../shared/drag-preview";
-import { PREVIEW_SIZE, previewBounds, showsTearOffPreview, tearOffAtEnd, tearsOff, type Point } from "../shared/tab-tearoff";
+import { PREVIEW_SIZE, endsTabDrag, inside, previewBounds, showsTearOffPreview, tearOffAtEnd, type Point } from "../shared/tab-tearoff";
 import { uiLanguage } from "./menu-i18n";
 import { paths } from "./paths";
 import type { BrowserWindowCtl } from "./window";
 
 /** How often the preview follows the pointer during a drag. */
 const FOLLOW_MS = 16;
-/** How long the preview's own drop may come after the source heard the drag end (two processes). */
+/** How far apart the source's end and the preview's drop of one drag may come (two processes). */
 const LATE_DROP_MS = 1500;
 
 interface Drag {
   from: BrowserWindowCtl;
-  ids: TabId[];
-  /** The preview is under the pointer now. */
+  /** The strip it came from, whose mouse events tell when it is over. */
+  strip: WebContents;
+  ids: readonly TabId[];
+  /** With no system drag behind it (see renderer/chrome/strip-drag.ts): nothing takes its drop but this class. */
+  byHand: boolean;
+  /** The preview was under the pointer when last placed. */
   shown: boolean;
   /** The preview went where it was put at least once in this drag (it cannot where windows cannot be placed). */
   worked: boolean;
-  follow: NodeJS.Timeout;
+  /** Moves the preview with the pointer; null once the drag is over, even if nobody said how it ended. */
+  follow: NodeJS.Timeout | null;
   /** Set once the source's drag ended: waiting for the preview's drop (see tearOffAtEnd). */
   late: NodeJS.Timeout | null;
 }
@@ -29,6 +34,8 @@ export interface TabDragHost {
   /** Windows whose strip takes tabs dropped from `from` (shown, of its profile and kind). */
   partners(from: BrowserWindowCtl): BrowserWindowCtl[];
   tearOff(from: BrowserWindowCtl, ids: readonly TabId[], pointer: Point): BrowserWindowCtl | null;
+  /** Moves tabs to the end of another window's strip. */
+  join(from: BrowserWindowCtl, ids: readonly TabId[], to: BrowserWindowCtl): void;
 }
 
 /**
@@ -36,6 +43,10 @@ export interface TabDragHost {
  * a drop would open one, as in Chrome (see shared/tab-tearoff.ts showsTearOffPreview). The preview
  * takes the drop itself, so the system shows a move pointer there instead of "not allowed", and the
  * window opens where it was let go. One preview for the app, made on the first drag and kept hidden.
+ *
+ * It never outlives the drag, whatever is lost on the way: it also stops once the tabs left their
+ * window or the window closed, and at the first mouse event without the button that holds them in the
+ * strip or in the preview, which is always under the pointer (see endsTabDrag).
  */
 export class TabDragPreview {
   private win: BrowserWindow | null = null;
@@ -48,10 +59,12 @@ export class TabDragPreview {
   }
 
   /** A drag of `ids` (the person holds `grabbed`) started in `from`'s strip. */
-  start(from: BrowserWindowCtl, ids: readonly TabId[], grabbed: TabId): void {
+  start(from: BrowserWindowCtl, ids: readonly TabId[], grabbed: TabId, byHand: boolean): void {
     this.finish();
     this.ensure();
-    this.drag = { from, ids: [...ids], shown: false, worked: false, follow: setInterval(() => this.follow(), FOLLOW_MS), late: null };
+    const strip = from.chrome.webContents;
+    strip.on("before-mouse-event", this.onMouse);
+    this.drag = { from, strip, ids, byHand, shown: false, worked: false, follow: setInterval(() => this.follow(), FOLLOW_MS), late: null };
     void this.describe(from, ids, grabbed);
   }
 
@@ -60,22 +73,40 @@ export class TabDragPreview {
    * (a strip, or the preview). `ids` stand for a drag the preview never heard of starting.
    */
   end(from: BrowserWindowCtl, accepted: boolean, ids: readonly TabId[]): void {
-    const drag = this.drag && this.drag.from === from && !this.drag.late ? this.drag : null;
+    const drag = this.drag?.from === from ? this.drag : null;
+    if (drag?.late) return;
     const pointer = this.host.pointer();
+    if (drag?.byHand) {
+      this.finish();
+      if (from.isDisposed()) return;
+      if (this.showsAt(pointer, from)) this.host.tearOff(from, drag.ids, pointer);
+      else if (!inside(pointer, from.stripOnScreen())) {
+        const to = this.host.partners(from).find((w) => inside(pointer, w.stripOnScreen()));
+        if (to) this.host.join(from, drag.ids, to);
+      }
+      return;
+    }
     const verdict = tearOffAtEnd({
       accepted,
       previewShown: drag?.shown ?? false,
       previewWorked: drag?.worked ?? false,
-      awayFromStrip: !from.isDisposed() && tearsOff(pointer, from.stripOnScreen()),
+      awayFromStrip: !from.isDisposed() && this.showsAt(pointer, from),
     });
-    if (drag) clearInterval(drag.follow);
-    this.hide();
     if (drag && verdict === "wait") {
-      drag.late = setTimeout(() => this.finish(), LATE_DROP_MS);
+      this.expire(drag);
       return;
     }
     if (drag) this.finish();
     if (verdict === "tear") this.host.tearOff(from, drag?.ids ?? ids, pointer);
+  }
+
+  /** Esc during a drag by hand: the tabs stay (the system sees to its own drags). False when there is none. */
+  cancel(): boolean {
+    const drag = this.drag;
+    if (!drag?.byHand || !drag.follow) return false;
+    this.stop(drag);
+    drag.ids = [];
+    return true;
   }
 
   /** The preview's window, once made (for the smoke). */
@@ -96,23 +127,38 @@ export class TabDragPreview {
     const drag = this.drag;
     if (!drag || !this.win || event.sender !== this.win.webContents || event.senderFrame !== event.sender.mainFrame) return;
     const pointer = this.host.pointer();
-    this.finish();
-    this.hide();
-    if (!drag.from.isDisposed()) this.host.tearOff(drag.from, drag.ids, pointer);
+    const ids = drag.ids;
+    // The source's own end may still come: it then finds nothing left to do.
+    drag.ids = [];
+    this.expire(drag);
+    if (!drag.from.isDisposed()) this.host.tearOff(drag.from, ids, pointer);
   }
+
+  private readonly onMouse = (_event: Electron.Event, mouse: MouseInputEvent): void => {
+    if (this.drag?.follow && endsTabDrag(mouse)) this.stop(this.drag);
+  };
 
   private follow(): void {
     const drag = this.drag;
-    if (!drag || drag.late) return;
-    if (drag.from.isDisposed()) {
-      this.finish();
-      this.hide();
+    if (!drag) return;
+    if (drag.from.isDisposed() || !drag.ids.some((id) => drag.from.hasTab(id))) {
+      this.stop(drag);
       return;
     }
     const pointer = this.host.pointer();
-    const others = this.host.partners(drag.from).map((w) => w.stripOnScreen());
-    if (showsTearOffPreview(pointer, drag.from.stripOnScreen(), others)) this.place(pointer);
-    else this.hide();
+    if (this.showsAt(pointer, drag.from)) this.place(pointer);
+    else {
+      drag.shown = false;
+      this.hide();
+    }
+  }
+
+  private showsAt(pointer: Point, from: BrowserWindowCtl): boolean {
+    return showsTearOffPreview(
+      pointer,
+      from.stripOnScreen(),
+      this.host.partners(from).map((w) => w.stripOnScreen()),
+    );
   }
 
   private place(pointer: Point): void {
@@ -129,14 +175,27 @@ export class TabDragPreview {
   }
 
   private hide(): void {
-    if (this.drag) this.drag.shown = false;
     if (this.win && !this.win.isDestroyed() && this.win.isVisible()) this.win.hide();
+  }
+
+  /** The drag is over: the preview goes. What it did stays known, for the source's end or a late drop. */
+  private stop(drag: Drag): void {
+    if (drag.follow) clearInterval(drag.follow);
+    drag.follow = null;
+    if (!drag.strip.isDestroyed()) drag.strip.off("before-mouse-event", this.onMouse);
+    this.hide();
+  }
+
+  /** Over, and forgotten in a moment: the other half of its end may still come. */
+  private expire(drag: Drag): void {
+    this.stop(drag);
+    drag.late ??= setTimeout(() => this.finish(), LATE_DROP_MS);
   }
 
   private finish(): void {
     const drag = this.drag;
     if (!drag) return;
-    clearInterval(drag.follow);
+    this.stop(drag);
     if (drag.late) clearTimeout(drag.late);
     this.drag = null;
   }
@@ -186,6 +245,7 @@ export class TabDragPreview {
     });
     win.setAlwaysOnTop(true, "pop-up-menu");
     const wc = win.webContents;
+    wc.on("before-mouse-event", this.onMouse);
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
     wc.on("will-navigate", (event) => event.preventDefault());
     wc.on("did-finish-load", () => {

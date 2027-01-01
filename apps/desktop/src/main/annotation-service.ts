@@ -1,6 +1,6 @@
 import type { TabId } from "@corvus/shared";
-import { isAnnotatableUrl } from "../shared/annotations";
-import { ANNOTATION_AGENT_CHANNEL, ANNOTATION_APPLY_CHANNEL, type AnnotationApplyMessage, type AnnotationLabels } from "../shared/annotations-ipc";
+import { type AnnotationColor, isAnnotatableUrl } from "../shared/annotations";
+import { ANNOTATION_AGENT_CHANNEL, ANNOTATION_APPLY_CHANNEL, ANNOTATION_HIGHLIGHT_CHANNEL, type AnnotationApplyMessage, type AnnotationHighlightRequest, type AnnotationLabels } from "../shared/annotations-ipc";
 import type { AppContext } from "./context";
 import { tr } from "./menu-i18n";
 import type { ProfileRuntime } from "./profiles";
@@ -8,8 +8,8 @@ import { pageOf } from "./tab-page";
 import type { BrowserWindowCtl, TabRuntime } from "./window";
 
 /**
- * Re-applies saved highlights/notes to web pages and bridges the in-page selection toolbar to the
- * per-profile AnnotationStore. All DOM work happens in the tab preload (isolated world); this service
+ * Re-applies saved highlights/notes to web pages and starts new ones from the page's right-click menu,
+ * kept in the per-profile AnnotationStore. All DOM work happens in the tab preload (isolated world); this service
  * only reads/writes the store and tells the preload what to render. Nothing is persisted without an
  * explicit user action, re-validated against the sending tab in ipc-annotations.ts.
  */
@@ -58,22 +58,33 @@ export class AnnotationService {
     wc.send(ANNOTATION_APPLY_CHANNEL, message);
   }
 
-  /** An AI agent acts on the tab: the page's toolbar ignores the clicks and selections that follow. */
+  /** Highlights what is selected in the tab's page; `withNote`: once the person wrote its note. */
+  highlightSelection(tab: TabRuntime, color: AnnotationColor, withNote = false): void {
+    const request: AnnotationHighlightRequest = { color, withNote, labels: annotationLabels() };
+    pageOf(tab.view)?.send(ANNOTATION_HIGHLIGHT_CHANNEL, request);
+  }
+
+  /** An AI agent acts on the tab: the clicks that follow open no highlight's box. */
   agentActed(tab: TabRuntime): void {
     pageOf(tab.view)?.send(ANNOTATION_AGENT_CHANNEL);
   }
 }
 
+/** The highlight colors' names, in Corvus's language. */
+export function annotationColorNames(): Record<AnnotationColor, string> {
+  return { yellow: tr("Yellow"), green: tr("Green"), blue: tr("Blue"), pink: tr("Pink"), orange: tr("Orange") };
+}
+
 function annotationLabels(): AnnotationLabels {
   return {
-    toolbar: tr("Highlight"),
-    colors: { yellow: tr("Yellow"), green: tr("Green"), blue: tr("Blue"), pink: tr("Pink"), orange: tr("Orange") },
-    note: tr("Note"),
+    highlight: tr("Highlight"),
+    colors: annotationColorNames(),
     notePlaceholder: tr("Add a note…"),
     saveHighlight: tr("Save highlight"),
     noNote: tr("No note"),
     editNote: tr("Edit note"),
     save: tr("Save"),
+    cancel: tr("Cancel"),
     delete: tr("Delete"),
   };
 }

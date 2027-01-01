@@ -53,7 +53,7 @@ export function previewBounds(pointer: Point, grab: Point = PREVIEW_GRAB, size: 
   return { x: Math.round(pointer.x - grab.x), y: Math.round(pointer.y - grab.y), width: size.width, height: size.height };
 }
 
-function inside(pointer: Point, rect: Rect): boolean {
+export function inside(pointer: Point, rect: Rect): boolean {
   return pointer.x >= rect.x && pointer.x < rect.x + rect.width && pointer.y >= rect.y && pointer.y < rect.y + rect.height;
 }
 
@@ -73,17 +73,28 @@ export interface TabDragEnd {
   previewShown: boolean;
   /** The preview showed at some point of this drag (it cannot, where windows cannot be placed). */
   previewWorked: boolean;
-  /** The pointer is away from the tabs' own strip. */
+  /** The pointer is away from the tabs' own strip, and on no other window's (see showsTearOffPreview). */
   awayFromStrip: boolean;
 }
 
 /**
- * What a tab drag's end does: "wait" for the preview's own drop (the system told the source first),
- * "tear" (a drop with no preview to land on, away from the strip, as before the preview), or nothing:
- * a drop on a strip moved the tabs already, and a drag given up (Esc) or let go near the strip keeps them.
+ * What a tab drag's end does. "wait": only the preview's own drop opens a window, and it may come after
+ * the end (two processes; on Linux the end says "none" even then); without one, the drag was given up
+ * (Esc), let go near the strip, or moved the tabs to a strip already. "tear": a drop with no preview to
+ * land on, away from the strip. Or nothing.
  */
 export function tearOffAtEnd(end: TabDragEnd): "wait" | "tear" | null {
+  if (end.previewWorked) return "wait";
   if (end.accepted) return end.previewShown ? "wait" : null;
-  if (end.previewWorked) return null;
   return end.awayFromStrip ? "tear" : null;
+}
+
+/**
+ * Whether a mouse event that reached a view means the tab drag is over: while the system drags, it
+ * keeps the mouse to itself, and the button that holds the tabs is down. `button` is the one held in a
+ * move, and the one that changed in a press or a release.
+ */
+export function endsTabDrag(mouse: { type: string; button?: string }): boolean {
+  if (mouse.type === "mouseUp" || mouse.type === "mouseDown") return true;
+  return (mouse.type === "mouseMove" || mouse.type === "mouseEnter") && mouse.button !== "left";
 }

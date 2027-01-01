@@ -2837,6 +2837,10 @@ export class BrowserWindowCtl {
       if (commandForInput(input, process.platform)) event.preventDefault();
       return;
     }
+    if (input.type === "keyDown" && input.key === "Escape" && this.ctx.windows.dragPreview.cancel()) {
+      event.preventDefault();
+      return;
+    }
     if (Date.now() - (page?.agentInputAt ?? 0) > AGENT_INPUT_GRACE_MS) this.keyAt = Date.now();
     const command = commandForInput(input, process.platform);
     if (command && page && isPageFirst(command)) return;

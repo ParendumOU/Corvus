@@ -3,7 +3,7 @@
  *
  * Two surfaces:
  *   - Tab preload <-> main: plain ipcRenderer channels. The preload (isolated world, DOM access) owns
- *     the in-page selection toolbar and highlight rendering; main owns persistence. Main never trusts
+ *     the highlight rendering and the box of a highlight; main owns persistence. Main never trusts
  *     the sender: every create/update/delete is re-validated against a real tab main frame.
  *   - corvus://annotations manager page -> main: the typed InternalRpc surface (AnnotationLibraryRpc).
  */
@@ -17,7 +17,9 @@ export const ANNOTATION_UPDATE_CHANNEL = "corvus:annotation-update";
 export const ANNOTATION_DELETE_CHANNEL = "corvus:annotation-delete";
 /** Main -> preload: (re)apply the saved annotations for this page. */
 export const ANNOTATION_APPLY_CHANNEL = "corvus:annotation-apply";
-/** Main -> preload: an AI agent is acting on the page, so its clicks and selections are not the person's. */
+/** Main -> preload: highlight the page's selection (asked for in its right-click menu, never on selecting alone). */
+export const ANNOTATION_HIGHLIGHT_CHANNEL = "corvus:annotation-highlight";
+/** Main -> preload: an AI agent is acting on the page, so its clicks are not the person's. */
 export const ANNOTATION_AGENT_CHANNEL = "corvus:annotation-agent";
 
 export interface AnnotationCreateRequest {
@@ -38,17 +40,24 @@ export interface AnnotationDeleteRequest {
   id: string;
 }
 
-/** The in-page toolbar's and popover's text, in Corvus's language. */
+/** The text of a highlight's box in the page, in Corvus's language. */
 export interface AnnotationLabels {
-  toolbar: string;
+  highlight: string;
   colors: Record<AnnotationColor, string>;
-  note: string;
   notePlaceholder: string;
   saveHighlight: string;
   noNote: string;
   editNote: string;
   save: string;
+  cancel: string;
   delete: string;
+}
+
+export interface AnnotationHighlightRequest {
+  color: AnnotationColor;
+  /** Ask for a note first, next to the selection. */
+  withNote: boolean;
+  labels: AnnotationLabels;
 }
 
 /** What the preload renders. scrollToId (if present) is scrolled into view after re-anchoring. */

@@ -180,8 +180,11 @@ export interface ChromeRpc extends BrowserChromeRpc, AssistChromeRpc, WorkspaceC
   "tabs.select"(tabId: TabId, mods: { toggle?: boolean; range?: boolean; keep?: boolean }): void;
   /** A tab dropped in the strip at `toIndex`; a tab of another window dropped here moves to this one (with the tabs selected with it). */
   "tabs.move"(tabId: TabId, toIndex: number, groupId: GroupId | null): void;
-  /** A tab drag started: a preview of the new window it may open follows the pointer away from the strip. */
-  "tabs.dragStart"(tabId: TabId): void;
+  /**
+   * A tab drag started: a preview of the new window it may open follows the pointer away from the strip.
+   * `byHand`: with no system drag behind it (see renderer/chrome/strip-drag.ts).
+   */
+  "tabs.dragStart"(tabId: TabId, byHand: boolean): void;
   /** A tab drag ended; `accepted`: a strip or the new window's preview took the drop (the system's drop effect was not "none"). */
   "tabs.dragEnd"(tabId: TabId, accepted: boolean): void;
   "tabs.pin"(tabId: TabId, pinned: boolean): void;
@@ -201,7 +204,7 @@ export interface ChromeRpc extends BrowserChromeRpc, AssistChromeRpc, WorkspaceC
   /** A group dropped in the strip; a group of another window dropped here moves to this one whole. */
   "groups.move"(groupId: GroupId, toIndex: number): void;
   /** A group drag started (see tabs.dragStart). */
-  "groups.dragStart"(groupId: GroupId): void;
+  "groups.dragStart"(groupId: GroupId, byHand: boolean): void;
   /** A group drag ended (see tabs.dragEnd). */
   "groups.dragEnd"(groupId: GroupId, accepted: boolean): void;
   "groups.newTab"(groupId: GroupId): void;

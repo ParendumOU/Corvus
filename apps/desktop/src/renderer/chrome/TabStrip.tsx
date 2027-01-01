@@ -8,6 +8,7 @@ import { chromeApi } from "../common/api";
 import { IconChevronDown, IconChevronRight, IconClose, IconPlus, IconSparkle, IconVolume } from "../common/icons";
 import { Favicon } from "../common/ui";
 import { formatMemory } from "../../shared/tab-sleep";
+import { trackStripDrag } from "./strip-drag";
 
 import { t as tx } from "../common/i18n";
 /** A tab's hover text: its title, whether an AI agent waits for the person in it, who drives it, whether it sleeps, or what memory it uses. */
@@ -54,16 +55,17 @@ function dropTarget(state: WindowState, draggedId: string, overId: string, side:
   return over === -1 ? null : { toIndex: over + (side === "after" ? 1 : 0), groupId: state.tabs[over]?.groupId ?? null };
 }
 
-/** A tab drag started: main shows a preview of the new window wherever a drop would open one. */
-function startTabDrag(e: DragEvent<HTMLElement>, tabId: string): void {
-  e.dataTransfer.setData(TAB_MIME, tabId);
+/**
+ * A drag of a tab ("tabs") or a whole group ("groups") started: main shows a preview of the new window
+ * wherever a drop would open one, until it hears the end, and whether a strip or the preview took it.
+ */
+function startDrag(e: DragEvent<HTMLElement>, kind: "tabs" | "groups", id: string): void {
+  e.dataTransfer.setData(kind === "tabs" ? TAB_MIME : GROUP_MIME, id);
   e.dataTransfer.effectAllowed = "move";
-  void chromeApi().call("tabs.dragStart", tabId);
-}
-
-/** A tab drag ended: main hides the preview, and knows whether a strip or the preview took the drop. */
-function endTabDrag(e: DragEvent<HTMLElement>, tabId: string): void {
-  void chromeApi().call("tabs.dragEnd", tabId, e.dataTransfer.dropEffect !== "none");
+  trackStripDrag(e, window, {
+    start: (byHand) => void chromeApi().call(`${kind}.dragStart`, id, byHand),
+    end: (accepted) => void chromeApi().call(`${kind}.dragEnd`, id, accepted),
+  });
 }
 
 function toStrip(state: WindowState): TabStripState {
@@ -240,12 +242,7 @@ function HorizontalTabStrip({
           title={
             needYou.has(group.id) ? tx("An AI agent needs you in this group") : working.has(group.id) ? tx("Corvus is working in these tabs") : group.title || tx("Unnamed group")
           }
-          onDragStart={(e) => {
-            e.dataTransfer.setData(GROUP_MIME, group.id);
-            e.dataTransfer.effectAllowed = "move";
-            void api.call("groups.dragStart", group.id);
-          }}
-          onDragEnd={(e) => void api.call("groups.dragEnd", group.id, e.dataTransfer.dropEffect !== "none")}
+          onDragStart={(e) => startDrag(e, "groups", group.id)}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes(TAB_MIME)) e.preventDefault();
           }}
@@ -358,8 +355,7 @@ function Tab({
       title={tabTooltip(tab)}
       style={{ "--group-color": color } as CSSProperties}
       draggable
-      onDragStart={(e) => startTabDrag(e, tab.id)}
-      onDragEnd={(e) => endTabDrag(e, tab.id)}
+      onDragStart={(e) => startDrag(e, "tabs", tab.id)}
       onDragOver={onDragOver}
       onDrop={onDrop}
       onMouseDown={(e) => {
@@ -552,8 +548,7 @@ function VTab({
       title={tabTooltip(tab)}
       style={{ "--group-color": color } as CSSProperties}
       draggable
-      onDragStart={(e) => startTabDrag(e, tab.id)}
-      onDragEnd={(e) => endTabDrag(e, tab.id)}
+      onDragStart={(e) => startDrag(e, "tabs", tab.id)}
       onDragOver={(e) => onDragOver(e, tab.id)}
       onDrop={(e) => onDrop(e, tab.id)}
       onMouseDown={(e) => {

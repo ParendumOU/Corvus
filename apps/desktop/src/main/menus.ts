@@ -9,6 +9,7 @@ import { viewSourceUrl } from "../shared/view-source";
 import type { ConnectionChoice } from "../shared/connections";
 import { editBookmark, openBookmarkFolder } from "./bookmark-actions";
 import type { AppContext } from "./context";
+import { canHighlight, highlightItem } from "./highlight-menu";
 import type { BrowserWindowCtl, TabRuntime } from "./window";
 import { inviteLink } from "../shared/invite-link";
 import { tr, uiLanguage } from "./menu-i18n";
@@ -604,6 +605,7 @@ export function showPageContextMenu(ctx: AppContext, win: BrowserWindowCtl, tab:
     const short = selection.length > 32 ? `${selection.slice(0, 32)}…` : selection;
     if (!params.isEditable) items.push({ role: "copy", label: tr("Copy") });
     items.push({ label: tr("Search Corvus for “{text}”", { text: short }), click: () => win.createTab(searchUrl(selection.slice(0, 2000)), { openerId: tab.id }) });
+    if (canHighlight(wc.getURL(), params, params.frame === wc.mainFrame)) items.push(highlightItem((color, withNote) => ctx.annotations.highlightSelection(tab, color, withNote)));
     if (!params.isEditable && /^https?:/i.test(wc.getURL()) && !tab.agentControlled) {
       items.push({
         label: tr("Grab download links in selection"),

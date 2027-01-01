@@ -383,6 +383,11 @@ export async function runSmokeTest(ctx: AppContext): Promise<void> {
       await runTabWindowsSmoke(ctx, { url, win, check, capture });
       return;
     }
+    // CORVUS_SMOKE_ONLY=annotations: only the checks of highlights and notes (kept, started in the right-click menu, never on selecting alone), with screenshots.
+    if (process.env.CORVUS_SMOKE_ONLY === "annotations") {
+      await runAnnotationsSmoke(ctx, { url, win, check, capture });
+      return;
+    }
     // CORVUS_SMOKE_ONLY=chromeui: only the chrome UI checks (group editor, popovers, tab strip widths, bookmarks bar drop).
     if (process.env.CORVUS_SMOKE_ONLY === "chromeui") {
       await runChromeUiSmoke(ctx, { url, win, check, capture });

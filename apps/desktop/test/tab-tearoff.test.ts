@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TabGroup } from "@corvus/shared";
 import { activateTab, createGroup, emptyStrip, insertTab, insertTabs, type TabStripState } from "../src/shared/tab-strip";
-import { PREVIEW_GRAB, PREVIEW_SIZE, STRIP_MARGIN, previewBounds, showsTearOffPreview, stripRect, tearOffAtEnd, tearOffBounds, tearsOff } from "../src/shared/tab-tearoff";
+import { PREVIEW_GRAB, PREVIEW_SIZE, STRIP_MARGIN, endsTabDrag, previewBounds, showsTearOffPreview, stripRect, tearOffAtEnd, tearOffBounds, tearsOff } from "../src/shared/tab-tearoff";
 
 const group = (id: string, extra: Partial<TabGroup> = {}): TabGroup => ({ id, title: id, color: "blue", collapsed: false, ...extra });
 
@@ -101,21 +101,26 @@ describe("the end of a tab drag", () => {
   const end = { accepted: false, previewShown: false, previewWorked: true, awayFromStrip: true };
 
   it("waits for the preview's drop when the drop landed on it", () => {
-    expect(tearOffAtEnd({ ...end, accepted: true, previewShown: true })).toBe("wait");
+    expect(tearOffAtEnd({ ...end, accepted: true, previewShown: true, previewWorked: false })).toBe("wait");
+  });
+
+  it("leaves it to the preview's drop, whatever the end says, once the preview worked", () => {
+    for (const accepted of [true, false]) for (const previewShown of [true, false]) for (const awayFromStrip of [true, false]) expect(tearOffAtEnd({ accepted, previewShown, previewWorked: true, awayFromStrip })).toBe("wait");
   });
 
   it("does nothing more after a drop on a strip", () => {
-    expect(tearOffAtEnd({ ...end, accepted: true })).toBeNull();
-  });
-
-  it("keeps the tabs when a drag with a working preview is given up (Esc) or let go near the strip", () => {
-    expect(tearOffAtEnd(end)).toBeNull();
-    expect(tearOffAtEnd({ ...end, previewShown: true })).toBeNull();
-    expect(tearOffAtEnd({ ...end, awayFromStrip: false })).toBeNull();
+    expect(tearOffAtEnd({ ...end, accepted: true, previewWorked: false })).toBeNull();
   });
 
   it("tears off where no preview could show, when let go away from the strip, as before", () => {
     expect(tearOffAtEnd({ ...end, previewWorked: false })).toBe("tear");
     expect(tearOffAtEnd({ ...end, previewWorked: false, awayFromStrip: false })).toBeNull();
+  });
+});
+
+describe("a mouse event during a tab drag", () => {
+  it("means the drag is over unless the button that holds the tabs is down", () => {
+    for (const mouse of [{ type: "mouseMove", button: "none" }, { type: "mouseEnter", button: "none" }, { type: "mouseMove" }, { type: "mouseUp", button: "left" }, { type: "mouseDown", button: "left" }]) expect(endsTabDrag(mouse)).toBe(true);
+    for (const mouse of [{ type: "mouseMove", button: "left" }, { type: "mouseLeave", button: "none" }, { type: "mouseWheel", button: "none" }]) expect(endsTabDrag(mouse)).toBe(false);
   });
 });

@@ -180,9 +180,9 @@ function chromeHandlers(ctx: AppContext): Handlers<ChromeRpc, BrowserWindowCtl> 
       if (w.hasTab(tabId)) w.moveTab(tabId, num(toIndex, "index"), group);
       else ctx.windows.dropTab(w, tabId, num(toIndex, "index"), group);
     },
-    "tabs.dragStart": (w, id) => {
+    "tabs.dragStart": (w, id, byHand) => {
       const tabId = str(id, "tab");
-      if (w.hasTab(tabId)) ctx.windows.dragStarted(w, w.actionTabIds(tabId), tabId);
+      if (w.hasTab(tabId)) ctx.windows.dragStarted(w, w.actionTabIds(tabId), tabId, byHand === true);
     },
     "tabs.dragEnd": (w, id, accepted) => {
       const tabId = str(id, "tab");
@@ -207,10 +207,10 @@ function chromeHandlers(ctx: AppContext): Handlers<ChromeRpc, BrowserWindowCtl> 
       if (w.hasGroup(groupId)) w.moveGroup(groupId, num(toIndex, "index"));
       else ctx.windows.dropGroup(w, groupId, num(toIndex, "index"));
     },
-    "groups.dragStart": (w, id) => {
+    "groups.dragStart": (w, id, byHand) => {
       const groupId = str(id, "group");
       const ids = w.hasGroup(groupId) ? w.groupTabIds(groupId) : [];
-      if (ids.length > 0) ctx.windows.dragStarted(w, ids, ids.find((t) => t === w.activeTab()?.id) ?? ids[0]!);
+      if (ids.length > 0) ctx.windows.dragStarted(w, ids, ids.find((t) => t === w.activeTab()?.id) ?? ids[0]!, byHand === true);
     },
     "groups.dragEnd": (w, id, accepted) => {
       const groupId = str(id, "group");

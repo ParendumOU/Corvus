@@ -504,7 +504,7 @@ export const ES_UI: Record<string, string> = {
   "Blue": "Azul",
   "Pink": "Rosa",
   "Orange": "Naranja",
-  "Note": "Nota",
+  "Note…": "Nota…",
   "Add a note…": "Añade una nota…",
   "Save highlight": "Guardar subrayado",
   "Save": "Guardar",

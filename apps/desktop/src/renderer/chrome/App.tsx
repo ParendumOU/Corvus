@@ -547,6 +547,7 @@ function BookmarksBar({ state }: { state: WindowState }) {
     tabIndex: i >= fits ? -1 : undefined,
     draggable: true,
     onDragStart: (e: DragEvent<HTMLElement>) => {
+      if (e.isDefaultPrevented()) return;
       e.dataTransfer.setData(BOOKMARK_DRAG_MIME, b.id);
       // A bookmark also drags as its link (into a page, the address bar or another app).
       if (b.url) {

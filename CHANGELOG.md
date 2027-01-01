@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.49.3
+
+### Desktop
+- **What you drag out of the tab strip no longer stays stuck to the mouse.** When you pulled a tab, a group or several selected tabs out of the strip quickly, the small preview of the new window could follow the mouse for ever, and the tab strip and the toolbar stopped answering clicks until you restarted Corvus. Now a fast drag does the same as a slow one (a new window where you let go, or the other window you drop it on), and the preview goes away as soon as you let go, whatever happens meanwhile: the tab closes, it moves to another window or you press Esc. Dragging a bookmark or the page's address out of the bars quickly no longer blocks them either.
+- **Selecting text no longer shows the bar with colours and "Note".** It never opens by itself any more, not when you select, double-click or use the keyboard. To highlight, select the text, right-click it and choose a colour under Highlight, or Note… to write a note with it. Your saved highlights and notes are still on their pages, and a click on one opens it to change or delete it. A click next to a highlight, not on its text, no longer opens it either.
+
 ## v0.49.2
 
 ### Desktop

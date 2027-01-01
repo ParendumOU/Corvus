@@ -2,7 +2,7 @@
 // regular web content never sees an IPC surface. The main process re-validates every call.
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import { ANNOTATION_COLORS, ANNOTATION_COLOR_DARK_HEX, ANNOTATION_COLOR_HEX, MAX_QUOTE_CHARS, buildAnchor, locateAnchor, type AnnotationColor } from "../shared/annotations";
-import { ANNOTATION_AGENT_CHANNEL, ANNOTATION_APPLY_CHANNEL, ANNOTATION_CREATE_CHANNEL, ANNOTATION_DELETE_CHANNEL, ANNOTATION_UPDATE_CHANNEL, type AnnotationApplyMessage, type AnnotationLabels } from "../shared/annotations-ipc";
+import { ANNOTATION_AGENT_CHANNEL, ANNOTATION_APPLY_CHANNEL, ANNOTATION_CREATE_CHANNEL, ANNOTATION_DELETE_CHANNEL, ANNOTATION_HIGHLIGHT_CHANNEL, ANNOTATION_UPDATE_CHANNEL, type AnnotationApplyMessage, type AnnotationHighlightRequest, type AnnotationLabels } from "../shared/annotations-ipc";
 import { AUTOFILL_ADDRESS_CAPTURE_CHANNEL, AUTOFILL_CAPTURE_CHANNEL, AUTOFILL_CARD_CAPTURE_CHANNEL, AUTOFILL_DROPDOWN_CHANNEL, AUTOFILL_DROPDOWN_DONE_CHANNEL, AUTOFILL_FIELD_CHANNEL, AUTOFILL_IDENTIFIER_CHANNEL, type AutofillFieldKind } from "../shared/credentials-ipc";
 import { identifierFieldFacts, isIdentifierFacts } from "../shared/identifier-field";
 import { addressFieldFacts, classifyAddressField, isAddressForm, matchOption, planAddressFill } from "../shared/address-fields";
@@ -844,9 +844,10 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
   );
 }
 
-// Page annotations: let the user highlight a selection (color + optional note) and re-apply saved
-// highlights on revisit. Runs in the preload's isolated world (DOM access + ipcRenderer, but invisible
-// to the page). DOM work stays here; the main process owns persistence and re-validates every change.
+// Page annotations: highlight the selection when the person asks for it in the page's right-click menu
+// (color + optional note), never on selecting alone, and re-apply saved highlights on revisit. Runs in
+// the preload's isolated world (DOM access + ipcRenderer, but invisible to the page). DOM work stays
+// here; the main process owns persistence and re-validates every change.
 // Highlights render through the CSS Custom Highlight API so the page DOM is never mutated.
 if ((location.protocol === "https:" || location.protocol === "http:") && window.top === window) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -978,14 +979,11 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
   adopt(
     shadow,
     `
-    .bar,.pop{position:fixed;display:none;box-sizing:border-box;font:500 12.5px/1.25 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1d2230;background:#fff;border:1px solid rgba(15,20,30,.12);border-radius:12px;box-shadow:0 10px 28px rgba(15,20,30,.16),0 1px 3px rgba(15,20,30,.08);padding:5px;gap:2px;align-items:center;animation:corvus-in .12s ease-out}
+    .pop{position:fixed;display:none;box-sizing:border-box;font:500 12.5px/1.25 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1d2230;background:#fff;border:1px solid rgba(15,20,30,.12);border-radius:12px;box-shadow:0 10px 28px rgba(15,20,30,.16),0 1px 3px rgba(15,20,30,.08);animation:corvus-in .12s ease-out;flex-direction:column;width:264px;padding:10px;gap:10px}
     @keyframes corvus-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
-    .bar{flex-flow:row wrap;max-width:300px}
-    .pop{flex-direction:column;align-items:stretch;width:264px;padding:10px;gap:10px}
     .sw{appearance:none;flex:none;width:20px;height:20px;margin:4px;border:0;border-radius:50%;padding:0;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.16);transition:transform .1s ease-out}
     .sw:hover{transform:scale(1.18)}
     .sw.on{box-shadow:inset 0 0 0 1px rgba(0,0,0,.16),0 0 0 2px #fff,0 0 0 4px #3b6cf6}
-    .sep{flex:none;width:1px;height:20px;margin:0 3px;background:rgba(15,20,30,.12)}
     .btn{appearance:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
     .btn:hover{background:rgba(15,20,30,.07)}
     .btn.primary{background:#3b6cf6;color:#fff}
@@ -995,14 +993,12 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
     .sw:focus-visible,.btn:focus-visible{outline:2px solid #3b6cf6;outline-offset:2px}
     .row{display:flex;gap:4px;align-items:center}
     .end{justify-content:flex-end}
-    .compose{display:none;flex:1 0 100%;flex-direction:column;gap:6px;padding:4px 2px 2px}
     textarea{box-sizing:border-box;width:100%;min-height:64px;resize:vertical;margin:0;border:1px solid rgba(15,20,30,.18);border-radius:8px;background:#fff;color:inherit;padding:7px 9px;font:400 13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;outline:none}
     textarea:focus{border-color:#3b6cf6;box-shadow:0 0 0 3px rgba(59,108,246,.2)}
     .note{font-weight:400;font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
     .note.empty{color:rgba(29,34,48,.55)}
     @media (prefers-color-scheme:dark){
-      .bar,.pop{color:#e8ebf1;background:#23272f;border-color:rgba(255,255,255,.1);box-shadow:0 10px 28px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.3)}
-      .sep{background:rgba(255,255,255,.14)}
+      .pop{color:#e8ebf1;background:#23272f;border-color:rgba(255,255,255,.1);box-shadow:0 10px 28px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.3)}
       .btn:hover{background:rgba(255,255,255,.09)}
       .btn.danger{color:#ff8a80}
       .sw{box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
@@ -1018,14 +1014,14 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
 
   // Its text arrives with the page's annotations, in Corvus's language (English until then).
   let labels: AnnotationLabels = {
-    toolbar: "Highlight",
+    highlight: "Highlight",
     colors: { yellow: "Yellow", green: "Green", blue: "Blue", pink: "Pink", orange: "Orange" },
-    note: "Note",
     notePlaceholder: "Add a note…",
     saveHighlight: "Save highlight",
     noNote: "No note",
     editNote: "Edit note",
     save: "Save",
+    cancel: "Cancel",
     delete: "Delete",
   };
 
@@ -1072,74 +1068,49 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
     return sw;
   };
 
-  // Selection toolbar: the colors, then a note. Built again when it opens, in the current language.
-  const bar = el("div", "bar");
-  bar.setAttribute("role", "toolbar");
-  bar.style.display = "none";
-  shadow.appendChild(bar);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let noteBox: any = null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let noteArea: any = null;
-
-  // Existing-highlight popover
+  // One box for both: a saved highlight (its note, color, edit and delete) and the note of a new one.
   const pop = el("div", "pop");
   pop.setAttribute("role", "dialog");
   pop.style.display = "none";
   shadow.appendChild(pop);
+  // The open note field, if any, and the text it opened with.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let noteArea: any = null;
+  let noteBefore = "";
 
-  let pendingAnchor: { start: number; end: number } | null = null;
-  const composing = (): boolean => noteBox !== null && noteBox.style.display !== "none";
-
-  const hideBar = (): void => {
-    bar.style.display = "none";
-    if (noteBox) noteBox.style.display = "none";
-    if (noteArea) noteArea.value = "";
-    pendingAnchor = null;
-  };
   const hidePop = (): void => {
     pop.style.display = "none";
+    noteArea = null;
   };
+  /** A note with text typed and not saved: a click on the page does not throw it away. */
+  const unsavedNote = (): boolean => noteArea !== null && noteArea.value !== noteBefore;
 
-  const sendCreate = (color: AnnotationColor, note: string): void => {
-    if (!pendingAnchor) return;
-    const text = buildText();
-    const anchor = buildAnchor(text, pendingAnchor.start, pendingAnchor.end);
-    if (anchor.quote.length === 0 || anchor.quote.length > MAX_QUOTE_CHARS) {
-      hideBar();
-      return;
-    }
-    ipcRenderer.send(ANNOTATION_CREATE_CHANNEL, { url: loc.href, pageTitle: d.title || loc.href, color, note, anchor });
-    hideBar();
-    const sel = w.getSelection && w.getSelection();
-    if (sel && sel.removeAllRanges) sel.removeAllRanges();
-  };
-
-  const buildBar = (): void => {
-    bar.textContent = "";
-    bar.setAttribute("aria-label", labels.toolbar);
-    for (const color of ANNOTATION_COLORS) bar.appendChild(swatch(color, () => sendCreate(color, "")));
-    bar.appendChild(el("span", "sep"));
-    const noteBtn = el("button", "btn");
-    noteBtn.appendChild(pencil());
-    noteBtn.appendChild(d.createTextNode(labels.note));
-    onPress(noteBtn, () => {
-      const open = !composing();
-      noteBox.style.display = open ? "flex" : "none";
-      if (open) noteArea.focus();
+  /** Turns the box into a note field. */
+  const openNoteField = (note: string, saveLabel: string, save: (note: string) => void): void => {
+    pop.textContent = "";
+    pop.setAttribute("aria-label", labels.highlight);
+    const area = el("textarea", "");
+    area.value = note;
+    area.placeholder = labels.notePlaceholder;
+    area.addEventListener("keydown", (e: any) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      hidePop();
     });
-    bar.appendChild(noteBtn);
-    noteBox = el("div", "compose");
-    noteBox.style.display = "none";
-    noteArea = el("textarea", "");
-    noteArea.placeholder = labels.notePlaceholder;
-    const actions = el("div", "row end");
-    const noteSave = el("button", "btn primary", labels.saveHighlight);
-    onPress(noteSave, () => sendCreate(ANNOTATION_COLORS[0], noteArea.value));
-    actions.appendChild(noteSave);
-    noteBox.appendChild(noteArea);
-    noteBox.appendChild(actions);
-    bar.appendChild(noteBox);
+    const row = el("div", "row end");
+    const cancel = el("button", "btn", labels.cancel);
+    onPress(cancel, hidePop);
+    const done = el("button", "btn primary", saveLabel);
+    onPress(done, () => {
+      save(area.value);
+      hidePop();
+    });
+    row.appendChild(cancel);
+    row.appendChild(done);
+    pop.appendChild(area);
+    pop.appendChild(row);
+    noteArea = area;
+    noteBefore = note;
   };
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1153,38 +1124,54 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
     node.style.top = `${Math.max(8, top)}px`;
   };
 
-  // An AI agent's clicks and selections are not the person's: no toolbar for them.
+  // An AI agent's clicks are not the person's: they open no highlight's box.
   const AGENT_QUIET_MS = 2000;
   let agentActedAt = 0;
   const agentActing = (): boolean => Date.now() - agentActedAt < AGENT_QUIET_MS;
   ipcRenderer.on(ANNOTATION_AGENT_CHANNEL, () => {
     agentActedAt = Date.now();
-    if (!composing()) hideBar();
-    hidePop();
+    if (!unsavedNote()) hidePop();
   });
 
-  const onSelect = (): void => {
+  // ---- a new highlight, asked for in the page's right-click menu ----
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const selectedRange = (): any => {
     const sel = w.getSelection && w.getSelection();
-    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-      if (!composing()) hideBar();
-      return;
-    }
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
     const range = sel.getRangeAt(0);
-    if (host.contains && host.contains(range.commonAncestorContainer)) return;
-    if (!d.body || !d.body.contains(range.commonAncestorContainer)) return;
-    buildText();
+    return d.body && d.body.contains(range.commonAncestorContainer) ? range : null;
+  };
+
+  const highlightSelection = (request: AnnotationHighlightRequest): void => {
+    const range = selectedRange();
+    if (!range) return;
+    const text = buildText();
     const start = indexOfPoint(range.startContainer, range.startOffset);
     const end = indexOfPoint(range.endContainer, range.endOffset);
-    if (start === null || end === null || end <= start || end - start > MAX_QUOTE_CHARS) {
-      hideBar();
+    if (start === null || end === null || end <= start || end - start > MAX_QUOTE_CHARS) return;
+    const anchor = buildAnchor(text, start, end);
+    const create = (note: string): void => {
+      ipcRenderer.send(ANNOTATION_CREATE_CHANNEL, { url: loc.href, pageTitle: d.title || loc.href, color: request.color, note, anchor });
+      const sel = w.getSelection && w.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    };
+    if (!request.withNote) {
+      create("");
       return;
     }
-    pendingAnchor = { start, end };
     const rect = range.getBoundingClientRect();
-    hidePop();
-    if (!composing()) buildBar();
-    placeAt(bar, rect);
+    openNoteField("", labels.saveHighlight, create);
+    placeAt(pop, rect);
+    noteArea.focus();
   };
+  ipcRenderer.on(ANNOTATION_HIGHLIGHT_CHANNEL, (_e: IpcRendererEvent, request: AnnotationHighlightRequest) => {
+    try {
+      labels = request.labels;
+      highlightSelection(request);
+    } catch {
+      // never let annotations break the page
+    }
+  });
 
   // ---- rendering saved annotations ----
   // The highlight colors, added to the page once (a constructed sheet, so its CSP lets them through).
@@ -1235,8 +1222,9 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
 
   // ---- popover for an existing highlight ----
   const openPopover = (a: Applied, x: number, y: number): void => {
+    noteArea = null;
     pop.textContent = "";
-    pop.setAttribute("aria-label", labels.toolbar);
+    pop.setAttribute("aria-label", labels.highlight);
     pop.appendChild(el("div", a.note ? "note" : "note empty", a.note || labels.noNote));
     const swRow = el("div", "row");
     for (const color of ANNOTATION_COLORS) {
@@ -1257,20 +1245,8 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
     edit.appendChild(pencil());
     edit.appendChild(d.createTextNode(labels.editNote));
     onPress(edit, () => {
-      const area = el("textarea", "");
-      area.value = a.note;
-      area.placeholder = labels.notePlaceholder;
-      const row = el("div", "row end");
-      const save = el("button", "btn primary", labels.save);
-      onPress(save, () => {
-        ipcRenderer.send(ANNOTATION_UPDATE_CHANNEL, { id: a.id, note: area.value });
-        hidePop();
-      });
-      row.appendChild(save);
-      pop.textContent = "";
-      pop.appendChild(area);
-      pop.appendChild(row);
-      area.focus();
+      openNoteField(a.note, labels.save, (note) => ipcRenderer.send(ANNOTATION_UPDATE_CHANNEL, { id: a.id, note }));
+      noteArea.focus();
     });
     const del = el("button", "btn danger", labels.delete);
     onPress(del, () => {
@@ -1289,7 +1265,9 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
     if (!caret) return null;
     for (const a of applied) {
       try {
-        if (a.range.isPointInRange(caret.startContainer, caret.startOffset)) return a;
+        // The caret nearest to a click on an empty part of the page may be a highlight's too: only its own text counts.
+        const onText = Array.from(a.range.getClientRects() as Iterable<{ left: number; right: number; top: number; bottom: number }>).some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+        if (onText && a.range.isPointInRange(caret.startContainer, caret.startOffset)) return a;
       } catch {
         // range may have been invalidated by DOM changes
       }
@@ -1297,20 +1275,19 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
     return null;
   };
 
+  // A plain click on a saved highlight opens its box. Selecting text (a drag, a double click) never does.
   d.addEventListener(
     "mouseup",
     (e: any) => {
       if (host.contains && host.contains(e.target)) return;
       // A page's own synthetic events and an agent's clicks open nothing.
-      if (!e.isTrusted || agentActing()) return;
+      if (!e.isTrusted || e.button !== 0 || e.detail > 1 || unsavedNote() || agentActing()) return;
       const hit = hitTest(e.clientX, e.clientY);
-      if (hit) {
-        hideBar();
-        openPopover(hit, e.clientX, e.clientY);
-        return;
-      }
-      hidePop();
-      setTimeout(onSelect, 0);
+      // The click settles the selection after this event.
+      if (!hit) return;
+      setTimeout(() => {
+        if (!selectedRange()) openPopover(hit, e.clientX, e.clientY);
+      }, 0);
     },
     true,
   );
@@ -1318,8 +1295,7 @@ if ((location.protocol === "https:" || location.protocol === "http:") && window.
     "mousedown",
     (e: any) => {
       if (host.contains && host.contains(e.target)) return;
-      hidePop();
-      if (!composing()) hideBar();
+      if (!unsavedNote()) hidePop();
     },
     true,
   );

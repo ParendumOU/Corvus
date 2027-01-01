@@ -8,7 +8,7 @@ import type { TabId } from "@corvus/shared";
 import { ANNOTATION_COLORS } from "../shared/annotations";
 import type { WebDarkMode } from "../shared/web-dark";
 import type { AppContext } from "./context";
-import { dragSelect, yellowBox } from "./smoke-annotations";
+import { clickAt, textAt, yellowBox } from "./smoke-annotations";
 import { windowShot } from "./smoke-cert-errors";
 import type { BrowserWindowCtl, TabRuntime } from "./window";
 
@@ -321,10 +321,13 @@ export async function runWebDarkSmoke(ctx: AppContext, h: Helpers): Promise<void
     check("web dark: highlighted text is readable", readable, marks);
     for (const mark of marked) if (mark) win.profile.annotations.remove(mark.id);
 
+    const boxed = win.profile.annotations.add({ url: at("/select"), pageTitle: "Select", color: "green", note: "", anchor: { quote: "Ravens solve puzzles and remember faces.", prefix: "", suffix: "" } });
     await go(visits, at("/select"))();
     await turnsDark(visits);
-    await dragSelect(wc);
-    check("web dark: the selection toolbar keeps its colours", await until(async () => (await yellowBox(wc)) !== null), await yellowBox(wc));
+    await until(async () => (await wc.executeJavaScript("document.documentElement.getAttribute('data-corvus-annotated')")) === "1");
+    await clickAt(wc, await textAt(wc, "quote"));
+    check("web dark: a highlight's box keeps its colours", await until(async () => (await yellowBox(wc)) !== null), await yellowBox(wc));
+    if (boxed) win.profile.annotations.remove(boxed.id);
 
     // ---------------------------------------------------------------- paper
     for (const [route, ink] of [["/plain", [34, 34, 34]], ["/transparent", [0, 0, 0]], ["/shop", [34, 34, 34]], ["/switch", [34, 34, 34]], ["/prefers", [34, 34, 34]]] as Array<[string, Rgb]>) {

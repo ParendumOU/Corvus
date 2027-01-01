@@ -3,7 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { desktopCapturer, screen, type WebContents } from "electron";
+import { desktopCapturer, screen, type Session, type WebContents } from "electron";
 import type { AppContext } from "./context";
 import { openMcpSession, type McpSession } from "./smoke-agent";
 import { selfSignedCert } from "./smoke-assist";
@@ -29,6 +29,7 @@ const js = <T>(wc: WebContents, expr: string): Promise<T | null> => (wc.executeJ
 
 /** A 1x1 PNG, the router page's own image (a subresource on the same host). */
 const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/eL9GtQAAAABJRU5ErkJggg==", "base64");
+const HSTS_HOST = "hsts.corvus-smoke.test";
 const ROUTER_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Router admin</title></head>
 <body style="font-family:sans-serif;padding:24px"><h1>Router admin</h1><p>Signal strength: excellent.</p><img id="logo" src="/logo.png" width="16" height="16"></body></html>`;
 
@@ -51,15 +52,25 @@ export async function windowShot(win: BrowserWindowCtl, name: string, dir = "cer
 }
 
 /** An HTTPS server for `host` with a throwaway self-signed certificate (Chromium: ERR_CERT_AUTHORITY_INVALID). */
-async function routerServer(host: string): Promise<{ url: string; close: () => void } | null> {
+async function routerServer(host: string, headers: Record<string, string> = {}): Promise<{ url: string; close: () => void } | null> {
   const tls = selfSignedCert(host);
   if (!tls) return null;
   const server = https.createServer(tls, (req, res) => {
     if (req.url === "/logo.png") res.writeHead(200, { "Content-Type": "image/png" }).end(PIXEL);
-    else res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(ROUTER_PAGE);
+    else res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", ...headers }).end(ROUTER_PAGE);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { url: `https://${host}:${(server.address() as AddressInfo).port}/`, close: () => server.close() };
+}
+
+/** `session` learns that `host` uses HSTS, as from a real visit: the header counts only over a certificate that holds, as this one does just here. */
+async function learnHsts(session: Session, host: string): Promise<void> {
+  const site = await routerServer(host, { "Strict-Transport-Security": "max-age=3600" });
+  if (!site) return;
+  session.setCertificateVerifyProc((request, callback) => callback(request.hostname === host ? 0 : -3));
+  await session.fetch(site.url).catch(() => undefined);
+  session.setCertificateVerifyProc(null);
+  site.close();
 }
 
 interface ErrorPage {
@@ -100,7 +111,7 @@ const chip = (win: BrowserWindowCtl): Promise<{ cert: boolean; lock: boolean; te
  */
 export async function runCertErrorSmoke(ctx: AppContext, { win, check }: Helpers): Promise<void> {
   const router = await routerServer("corvus-smoke.test");
-  const hsts = await routerServer("corvus-smoke.dev");
+  const hsts = await routerServer(HSTS_HOST);
   if (!router || !hsts) {
     check("certificate errors: self-signed test servers (openssl)", false);
     return;
@@ -118,8 +129,15 @@ export async function runCertErrorSmoke(ctx: AppContext, { win, check }: Helpers
   const opened: TabRuntime[] = [];
   let mcp: McpSession | null = null;
   try {
-    const hstsAnswers = await Promise.all([ctx.certErrors.isHsts(session, "corvus-smoke.dev"), ctx.certErrors.isHsts(session, "www.youtube.com"), ctx.certErrors.isHsts(session, "corvus-smoke.test"), ctx.certErrors.isHsts(session, "10.0.10.1")]);
-    check("certificate errors: HSTS comes from Chromium's own state (.dev and youtube.com preloaded, others not)", hstsAnswers.join() === "true,true,false,false", hstsAnswers);
+    const isHsts = (host: string): Promise<boolean> => ctx.certErrors.isHsts(session, host);
+    const before = await isHsts(HSTS_HOST);
+    await learnHsts(session, HSTS_HOST);
+    const hstsAnswers = [before, ...(await Promise.all([HSTS_HOST, "corvus-smoke.test", "10.0.10.1"].map(isHsts)))];
+    check("certificate errors: HSTS comes from Chromium's own state (a site that sent the header, others not)", hstsAnswers.join() === "false,true,false,false", hstsAnswers);
+    // Chromium trusts its built-in list for ten weeks after its build, then only what sites sent: no fault of this code.
+    const preloaded = await Promise.all(["corvus-smoke.dev", "www.youtube.com"].map(isHsts));
+    if (preloaded.some(Boolean)) check("certificate errors: HSTS covers Chromium's preloaded sites (.dev, youtube.com)", preloaded.every(Boolean), preloaded);
+    else console.log("[smoke] SKIP certificate errors: HSTS covers Chromium's preloaded sites", "this Electron is over ten weeks old, so Chromium no longer uses its preload list: update Electron");
 
     // A person opens the self-signed site: the error page, never a blank page or the lock.
     ctx.settings.update({ appearance: { theme: "light", language: "en" } });
@@ -278,7 +296,7 @@ export async function runCertErrorSmoke(ctx: AppContext, { win, check }: Helpers
       { text: fullOpen.text.slice(0, 200), url: fullFound?.tab.view.webContents.getURL(), certError: fullView?.certError, logged },
     );
     const fullHsts = await mcp.tool("navigate", { tabId: fullId, url: hsts.url });
-    check("certificate errors: MCP in full auto never goes past an HSTS site", fullHsts.isError && fullHsts.text.includes("certificate error: ERR_CERT_AUTHORITY_INVALID for corvus-smoke.dev; the site uses HSTS"), fullHsts.text);
+    check("certificate errors: MCP in full auto never goes past an HSTS site", fullHsts.isError && fullHsts.text.includes(`certificate error: ERR_CERT_AUTHORITY_INVALID for ${HSTS_HOST}; the site uses HSTS`), fullHsts.text);
   } catch (err) {
     check("certificate errors smoke", false, err instanceof Error ? err.stack : String(err));
   } finally {

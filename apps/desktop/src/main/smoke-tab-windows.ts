@@ -24,7 +24,8 @@ async function until(cond: () => boolean | Promise<boolean>, timeoutMs = 8000): 
  * Tabs moving between windows (CORVUS_SMOKE_ONLY=tabwindows; also in the full run): a tab torn off
  * into a new window keeps its page (no reload) and its events reach the new window; MCP tools list
  * and read it there; a group moved whole keeps its id; the saved session has both windows; tabs
- * selected together and dropped on another window's strip all move; a window emptied by a move closes.
+ * selected together and dropped on another window's strip all move; a window emptied by a move closes;
+ * a drag too fast for Chromium neither leaves its preview on the pointer nor the strip deaf.
  */
 export async function runTabWindowsSmoke(ctx: AppContext, h: TabWindowsSmokeHelpers): Promise<void> {
   const { win, check, capture } = h;
@@ -162,6 +163,8 @@ export async function runTabWindowsSmoke(ctx: AppContext, h: TabWindowsSmokeHelp
       }
     }
 
+    await runFastDrags(ctx, h, tabs);
+
     const wc = page.view.webContents;
     const wcId = wc.id;
     const marker = (await wc.executeJavaScript("window.__kept = `kept-${Math.random()}`; window.__kept")) as string;
@@ -234,5 +237,72 @@ export async function runTabWindowsSmoke(ctx: AppContext, h: TabWindowsSmokeHelp
     for (const w of windows) if (!w.isDisposed()) w.close();
     for (const t of tabs) if (win.hasTab(t.id)) win.closeTab(t.id);
     await sleep(300);
+  }
+}
+
+/**
+ * Drags with the mouse itself, so fast that it is out of the strip's view when they start: Chromium
+ * refuses them without a word, and would leave the preview on the pointer and the strip deaf for ever
+ * (renderer/chrome/strip-drag.ts). One tab, a whole group, several selected tabs.
+ */
+async function runFastDrags(ctx: AppContext, h: TabWindowsSmokeHelpers, tabs: TabRuntime[]): Promise<void> {
+  const { win, check } = h;
+  const chrome = win.chrome.webContents;
+  const made = [1, 2, 3].map((n) => win.createTab(`${h.url}ux-plain?fast=${n}`, { activate: false }));
+  tabs.push(...made);
+  const [first, second, third] = made.map((t) => t.id) as [string, string, string];
+  const tabAt = (id: string): string => `.tab[data-tab-id="${id}"]`;
+  const centre = async (selector: string): Promise<{ x: number; y: number }> => {
+    await until(() => chrome.executeJavaScript(`Boolean(document.querySelector(${JSON.stringify(selector)}))`) as Promise<boolean>);
+    return (await chrome.executeJavaScript(
+      `(() => { const e = document.querySelector(${JSON.stringify(selector)}); e.scrollIntoView(); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + Math.min(30, r.width / 2)), y: Math.round(r.top + r.height / 2) }; })()`,
+    )) as { x: number; y: number };
+  };
+  const press = (type: "mouseMove" | "mouseDown" | "mouseUp", at: { x: number; y: number }, held = false): void =>
+    chrome.sendInputEvent({ type, ...at, ...(type === "mouseMove" && !held ? {} : { button: "left" }), ...(held ? { modifiers: ["leftbuttondown"] } : {}), ...(type === "mouseMove" ? {} : { clickCount: 1 }) });
+  const shown = (): boolean => Boolean(ctx.windows.dragPreview.window()?.isVisible());
+  const out = { x: 320, y: 420 };
+  const real = ctx.windows.cursor;
+  const content = win.win.getContentBounds();
+  try {
+    const drags: Array<[string, string[], () => Promise<string>]> = [
+      ["a tab", [first], async () => tabAt(first)],
+      ["a group", [first, second], async () => `[data-group-id="${win.createGroup([first, second], { title: "Fast", color: "blue" })!.id}"]`],
+      [
+        "several selected tabs",
+        [second, third],
+        async () => {
+          for (const g of win.state().groups) if (g.title === "Fast") win.ungroup(g.id);
+          win.selectTab(second, {});
+          win.selectTab(third, { toggle: true });
+          return tabAt(third);
+        },
+      ],
+    ];
+    for (const [what, ids, prepare] of drags) {
+      const selector = await prepare();
+      await sleep(300);
+      const from = await centre(selector);
+      ctx.windows.cursor = () => ({ x: content.x + out.x, y: content.y + out.y });
+      press("mouseMove", from);
+      press("mouseDown", from);
+      press("mouseMove", out, true);
+      const followed = await until(shown, 3000);
+      press("mouseUp", out);
+      const opened = await until(() => ctx.windows.all().some((w) => w !== win && w.tabCount === ids.length && ids.every((id) => w.hasTab(id))), 3000);
+      await sleep(300);
+      const stuck = shown();
+      // The strip still hears the mouse: a click selects a tab.
+      const rest = win.tabIds().find((id) => id !== win.activeTab()?.id && !ids.includes(id))!;
+      const at = await centre(tabAt(rest));
+      press("mouseMove", at);
+      press("mouseDown", at);
+      press("mouseUp", at);
+      const hears = await until(() => win.activeTab()?.id === rest, 3000);
+      check(`tab windows: ${what} pulled out of the strip too fast for Chromium opens its window, the preview goes, and the strip still hears the mouse`, followed && opened && !stuck && hears, { followed, opened, stuck, hears });
+      for (const w of ctx.windows.all()) if (w !== win && ids.some((id) => w.hasTab(id))) ctx.windows.moveTabs(w, ids, win);
+    }
+  } finally {
+    ctx.windows.cursor = real;
   }
 }
